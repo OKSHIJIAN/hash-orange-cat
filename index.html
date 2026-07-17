@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>哈希橘猫 - Hash Orange Cat · GPU 字典破解管理平台</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- 背景纹理 -->
+  <div class="bg-noise"></div>
+  <div class="bg-grid"></div>
+
+  <!-- 顶部导航 -->
+  <nav class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <svg class="brand-logo" viewBox="0 0 40 36" width="40" height="36">
+          <polygon points="4,18 12,2 22,16" fill="#F59E0B" stroke="#D97706" stroke-width="1"/>
+          <polygon points="18,16 28,2 36,18" fill="#F59E0B" stroke="#D97706" stroke-width="1"/>
+          <ellipse cx="20" cy="22" rx="18" ry="14" fill="#FBBF24" stroke="#D97706" stroke-width="1"/>
+          <ellipse cx="15" cy="19" rx="3" ry="3.5" fill="white"/>
+          <ellipse cx="25" cy="19" rx="3" ry="3.5" fill="white"/>
+          <circle cx="16" cy="19.5" r="2" fill="#1e1b4b"/>
+          <circle cx="26" cy="19.5" r="2" fill="#1e1b4b"/>
+        </svg>
+        <span class="brand-text">哈希橘猫</span>
+        <span class="brand-ver">v2.0 GPU</span>
+      </div>
+      <div class="topbar-actions">
+        <!-- 字典上传入口（右上角） -->
+        <button class="btn btn-dict-top" id="btnDictUpload">
+          <input type="file" id="dictFileInput" accept=".txt,.lst,.dict,.wordlist,.gz,.zip" multiple hidden>
+          <svg viewBox="0 0 18 18" width="16" height="16">
+            <path d="M3 3h12v2H3V3zm0 4h12v2H3V7zm0 4h8v2H3v-2zm10 0v3h3v-3h-3z" fill="currentColor"/>
+          </svg>
+          <span>上传字典</span>
+          <span class="btn-badge" id="dictBadge">0</span>
+        </button>
+
+        <div class="gpu-indicator" id="gpuIndicator">
+          <span class="gpu-dot"></span>
+          <span class="gpu-label">检测 GPU...</span>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <!-- 主布局 -->
+  <div class="app-layout">
+    <!-- 左侧面板：字典列表 -->
+    <aside class="panel panel-left">
+      <div class="panel-header">
+        <h2 class="panel-title">
+          <svg viewBox="0 0 20 20" width="18" height="18" class="panel-icon">
+            <path d="M3 4h14v2H3V4zm0 5h14v2H3V9zm0 5h10v2H3v-2z" fill="currentColor"/>
+          </svg>
+          字典列表
+        </h2>
+        <span class="panel-badge" id="dictCount">0 个字典</span>
+      </div>
+
+      <div class="panel-body">
+        <div class="dict-list" id="dictList">
+          <div class="dict-empty">
+            <span class="cat-icon">🐱</span>
+            <p>点击右上角「上传字典」</p>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 中央主区域：CAP 握手包上传专区 -->
+    <main class="panel panel-center">
+      <div class="panel-header">
+        <h2 class="panel-title">
+          <svg viewBox="0 0 20 20" width="18" height="18" class="panel-icon">
+            <path d="M4 4h5l2 2h5a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V6a2 2 0 012-2z" fill="currentColor"/>
+          </svg>
+          CAP 握手包任务
+        </h2>
+        <span class="panel-badge" id="taskCount">0 个任务</span>
+      </div>
+
+      <div class="panel-body panel-body-center">
+        <!-- 大号 CAP 上传专区 -->
+        <div class="upload-zone-hero" id="capUploadZone">
+          <input type="file" id="capFileInput" accept=".cap,.hccapx,.pcap,.pcapng,.22000,.16800" multiple hidden>
+
+          <!-- 装饰圆环 -->
+          <div class="hero-ring hero-ring-1"></div>
+          <div class="hero-ring hero-ring-2"></div>
+          <div class="hero-ring hero-ring-3"></div>
+
+          <!-- 中心图标 -->
+          <div class="hero-icon-wrap">
+            <div class="hero-icon-pulse"></div>
+            <div class="hero-icon">
+              <svg viewBox="0 0 80 80" width="80" height="80">
+                <!-- 盾牌外框 -->
+                <path d="M40 6L16 18v22c0 16 10 28 24 34 14-6 24-18 24-34V18L40 6z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>
+                <!-- WiFi 信号 -->
+                <path d="M26 32a18 18 0 0128 0" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+                <path d="M30 38a11 11 0 0120 0" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+                <circle cx="40" cy="46" r="3" fill="currentColor"/>
+                <!-- 锁 -->
+                <rect x="35" y="52" width="10" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/>
+                <path d="M37 52V46a3 3 0 116 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+            </div>
+          </div>
+
+          <h2 class="hero-title">上传握手包</h2>
+          <p class="hero-desc">拖放 .cap / .hccapx / .22000 文件到此处</p>
+          <p class="hero-hint">支持 WPA/WPA2 握手包，橘猫会用 GPU 帮你跑字典</p>
+
+          <div class="hero-actions">
+            <button class="btn btn-hero" id="btnCapUpload">
+              <svg viewBox="0 0 20 20" width="18" height="18">
+                <path d="M10 3v14M3 10h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+              选择握手包文件
+            </button>
+          </div>
+
+          <!-- 底部支持的格式图标 -->
+          <div class="hero-formats">
+            <span class="fmt-tag">.cap</span>
+            <span class="fmt-tag">.hccapx</span>
+            <span class="fmt-tag">.pcap</span>
+            <span class="fmt-tag">.22000</span>
+            <span class="fmt-tag">.16800</span>
+          </div>
+        </div>
+
+        <!-- 任务列表 -->
+        <div class="task-list" id="taskList">
+          <div class="task-empty">
+            <span class="cat-icon">😺</span>
+            <p>上传握手包开始破解</p>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- 右侧面板：GPU 状态 & 日志 -->
+    <aside class="panel panel-right">
+      <!-- GPU 面板 -->
+      <div class="panel-section">
+        <div class="panel-header panel-header-sm">
+          <h2 class="panel-title">
+            <svg viewBox="0 0 20 20" width="16" height="16" class="panel-icon">
+              <rect x="2" y="4" width="16" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+              <path d="M7 18h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              <path d="M10 14v4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+            GPU 引擎
+          </h2>
+        </div>
+        <div class="panel-body panel-body-sm">
+          <div class="gpu-panel" id="gpuPanel">
+            <!-- GPU 可视化 -->
+            <div class="gpu-visual" id="gpuVisual">
+              <canvas id="gpuCanvas" width="280" height="120"></canvas>
+            </div>
+            <!-- GPU 信息卡片 -->
+            <div class="gpu-info-cards" id="gpuInfoCards">
+              <div class="gpu-info-card">
+                <span class="gpu-info-label">设备</span>
+                <span class="gpu-info-value" id="gpuName">检测中...</span>
+              </div>
+              <div class="gpu-info-card">
+                <span class="gpu-info-label">显存</span>
+                <span class="gpu-info-value" id="gpuMemory">--</span>
+              </div>
+              <div class="gpu-info-card">
+                <span class="gpu-info-label">利用率</span>
+                <span class="gpu-info-value gpu-util" id="gpuUtil">0%</span>
+              </div>
+              <div class="gpu-info-card">
+                <span class="gpu-info-label">温度</span>
+                <span class="gpu-info-value" id="gpuTemp">--</span>
+              </div>
+            </div>
+            <!-- GPU 性能条 -->
+            <div class="gpu-perf-bars">
+              <div class="perf-bar-row">
+                <span class="perf-label">计算核心</span>
+                <div class="perf-bar-track">
+                  <div class="perf-bar-fill" id="barCompute" style="width:0%"></div>
+                </div>
+                <span class="perf-val" id="valCompute">0</span>
+              </div>
+              <div class="perf-bar-row">
+                <span class="perf-label">显存带宽</span>
+                <div class="perf-bar-track">
+                  <div class="perf-bar-fill perf-bar-mem" id="barMemory" style="width:0%"></div>
+                </div>
+                <span class="perf-val" id="valMemory">0 GB/s</span>
+              </div>
+              <div class="perf-bar-row">
+                <span class="perf-label">哈希速率</span>
+                <div class="perf-bar-track">
+                  <div class="perf-bar-fill perf-bar-hash" id="barHashrate" style="width:0%"></div>
+                </div>
+                <span class="perf-val perf-val-hash" id="valHashrate">0 H/s</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- GPU 不可用 -->
+          <div class="gpu-fallback" id="gpuFallback" style="display:none;">
+            <div class="fallback-icon">⚠️</div>
+            <p class="fallback-title">GPU 不可用</p>
+            <p class="fallback-desc" id="fallbackReason">WebGPU 不支持，将使用 CPU 计算</p>
+            <button class="btn btn-sm" id="btnRetryGPU">重新检测</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 运行日志 -->
+      <div class="panel-section panel-section-grow">
+        <div class="panel-header panel-header-sm">
+          <h2 class="panel-title">
+            <svg viewBox="0 0 20 20" width="16" height="16" class="panel-icon">
+              <path d="M3 4h14v12H3V4zm2 2v8h10V6H5z" fill="currentColor"/>
+              <rect x="6" y="8" width="8" height="1" fill="currentColor" opacity="0.5"/>
+              <rect x="6" y="10" width="5" height="1" fill="currentColor" opacity="0.5"/>
+            </svg>
+            运行日志
+          </h2>
+          <button class="btn-icon" id="btnClearLog" title="清空日志">
+            <svg viewBox="0 0 16 16" width="14" height="14">
+              <path d="M3 4h10l-1 10H4L3 4zM6 4V2h4v2M2 4h12" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+        <div class="panel-body panel-body-log">
+          <div class="log-container" id="logContainer">
+            <div class="log-entry log-info">
+              <span class="log-time">--:--:--</span>
+              <span class="log-msg">🐱 哈希橘猫 GPU 引擎已启动，等待任务...</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
