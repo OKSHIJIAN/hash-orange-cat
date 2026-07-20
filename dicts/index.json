@@ -1,6 +1,16 @@
 {
   "dicts": [
     {
+      "id": "dict_wifi_top2000",
+      "name": "WiFi Top 2000",
+      "filename": "wifi_top2000_passwd.txt",
+      "size": 34472,
+      "lines": 2000,
+      "uniqueLines": 2000,
+      "duplicates": 0,
+      "uploadedAt": "2026-07-20T00:00:00.000Z"
+    },
+    {
       "id": "dict_default_common",
       "name": "默认常用字典",
       "filename": "默认常用字典.txt",

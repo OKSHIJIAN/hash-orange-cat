@@ -163,66 +163,74 @@
     },
 
     /**
-     * 加载预置字典（本地 dicts/index.json + GitHub 远程）
+     * 预置字典文件列表（txt/ 目录下的 .txt 文件）
+     * 往 txt/ 目录增删文件后，只需更新此列表
+     */
+    BUILTIN_DICTS: [
+      { name: 'WiFi Top 2000',              file: 'wifi_top2000_passwd.txt' },
+      { name: '默认常用字典',                file: '默认常用字典.txt' },
+      { name: '6000常用密码字典',            file: '字典5-6000常用密码字典.txt' },
+      { name: '常见无线路由弱密码',          file: '新字典10-常见无线路由弱密码，不用任何工具、软件，成功率30%左右.txt' },
+      { name: '弱密码合集',                  file: '新字典11-弱密码合集.txt' },
+      { name: '英文单词字典合集',            file: '英文单词字典合集.txt' },
+    ],
+
+    /**
+     * 加载预置字典（本地 txt/ 目录 + GitHub 远程）
      */
     async fetchSharedDicts() {
-      const localUrl = 'dicts/index.json';
-      const remoteUrl = 'https://raw.githubusercontent.com/' + this.repoOwner + '/' + this.repoName + '/master/dicts/index.json';
-      this.dictIndexUrl = remoteUrl;
+      const remoteBase = 'https://raw.githubusercontent.com/' + this.repoOwner + '/' + this.repoName + '/master/txt/';
 
       try {
-        // 优先尝试本地加载（离线/本地打开时用）
-        let indexData = null;
-        try {
-          const resp = await fetch(localUrl, { cache: 'no-cache' });
-          if (resp.ok) {
-            indexData = await resp.json();
-            Logger.info('📁 从本地加载预置字典');
-          }
-        } catch (_) { /* 本地加载失败，尝试远程 */ }
+        let loaded = 0;
 
-        // 本地没有就尝试 GitHub
-        if (!indexData) {
-          try {
-            const resp = await fetch(remoteUrl, { cache: 'no-cache' });
-            if (resp.ok) {
-              indexData = await resp.json();
-              Logger.info('☁️ 从云端加载共享字典');
+        // 先尝试 GitHub 远程获取 index.json（用于获取大小/行数元数据）
+        let remoteMeta = null;
+        try {
+          const indexUrl = 'https://raw.githubusercontent.com/' + this.repoOwner + '/' + this.repoName + '/master/dicts/index.json';
+          const resp = await fetch(indexUrl, { cache: 'no-cache' });
+          if (resp.ok) {
+            remoteMeta = await resp.json();
+          }
+        } catch (_) { /* 离线忽略 */ }
+
+        for (const bd of this.BUILTIN_DICTS) {
+          const id = 'dict_builtin_' + bd.file.replace(/[^a-zA-Z0-9]/g, '_');
+          const exists = this.dicts.find(d => d.id === id);
+          if (exists) continue;
+
+          // 从远程元数据获取大小信息
+          let size = 0, lines = 0, uniqueLines = 0, duplicates = 0;
+          if (remoteMeta && remoteMeta.dicts) {
+            const meta = remoteMeta.dicts.find(d => d.filename === bd.file);
+            if (meta) {
+              size = meta.size;
+              lines = meta.lines;
+              uniqueLines = meta.uniqueLines;
+              duplicates = meta.duplicates || 0;
             }
-          } catch (_) { /* 远程也失败 */ }
+          }
+
+          this.dicts.push({
+            id: id,
+            name: bd.name,
+            size: size,
+            lines: lines || '?',
+            uniqueLines: uniqueLines || '?',
+            duplicates: duplicates,
+            data: null, // 延迟加载
+            isShared: true,
+            isLocal: true,
+            sharedUrl: 'txt/' + bd.file,
+            remoteUrl: remoteBase + encodeURIComponent(bd.file),
+          });
+          loaded++;
         }
 
-        if (indexData) {
-          this.sharedDicts = indexData.dicts || [];
-
-          // 将字典合并到本地列表（仅元数据，延迟加载内容）
-          for (const sd of this.sharedDicts) {
-            const exists = this.dicts.find(d => d.id === sd.id);
-            if (!exists) {
-              // 本地字典用 txt/ 路径，远程用 GitHub raw URL
-              const isLocal = !sd.filename.startsWith('http');
-              this.dicts.push({
-                id: sd.id,
-                name: sd.name,
-                size: sd.size,
-                lines: sd.lines,
-                uniqueLines: sd.uniqueLines,
-                duplicates: sd.duplicates || 0,
-                data: null, // 延迟加载
-                isShared: true,
-                isLocal: isLocal,
-                sharedUrl: isLocal
-                  ? 'txt/' + sd.filename
-                  : 'https://raw.githubusercontent.com/' + this.repoOwner + '/' + this.repoName + '/master/dicts/' + sd.filename,
-              });
-            }
-          }
-
-          if (this.sharedDicts.length > 0) {
-            Logger.success('已加载 ' + this.sharedDicts.length + ' 个预置字典');
-          }
+        if (loaded > 0) {
+          Logger.success('已加载 ' + loaded + ' 个预置字典');
         } else {
-          Logger.info('未加载到预置字典（离线模式）');
+          Logger.info('未加载到预置字典');
         }
       } catch (e) {
         Logger.info('未连接到云端字典（离线模式）');
@@ -1943,6 +1951,39 @@
   window.addEventListener('beforeunload', () => {
     GPUEngine.destroy();
   });
+
+  // ==========================================
+  // 橘猫 Logo 随机切换
+  // ==========================================
+  const LOGO_COUNT = 10;
+  const LOGO_KEY = 'hashcat_logo_index';
+  const logoImg = document.getElementById('brandLogoImg');
+
+  function getRandomLogo() {
+    return Math.floor(Math.random() * LOGO_COUNT) + 1;
+  }
+
+  function setLogo(n) {
+    const num = String(n).padStart(2, '0');
+    if (logoImg) {
+      logoImg.src = 'logo/贴纸' + num + '-5cm.svg';
+    }
+    localStorage.setItem(LOGO_KEY, n);
+  }
+
+  function nextLogo() {
+    const current = parseInt(localStorage.getItem(LOGO_KEY)) || getRandomLogo();
+    const next = (current % LOGO_COUNT) + 1;
+    setLogo(next);
+  }
+
+  // 初始化：每次都随机，不看上次的
+  setLogo(getRandomLogo());
+
+  // 点击切换
+  if (logoImg) {
+    logoImg.addEventListener('click', nextLogo);
+  }
 
   console.log('%c🐱 哈希橘猫 v2.0 GPU %cHash Orange Cat',
     'font-size:1.4em;font-weight:bold;color:#F59E0B;',
