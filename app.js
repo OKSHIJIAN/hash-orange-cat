@@ -102,12 +102,237 @@
   // ==========================================
   const DictManager = {
     dicts: [], // { id, name, size, lines, data: string[] }
+    sharedDicts: [], // 从 GitHub 加载的共享字典列表（仅元数据）
+    repoOwner: 'OKSHIJIAN',
+    repoName: 'hash-orange-cat',
+    dictIndexUrl: '', // 运行时设置
+    STORAGE_KEY: 'hashcat_dicts',
+
+    /**
+     * 初始化：加载本地存储的字典 + 拉取共享字典列表
+     */
+    async init() {
+      // 从 localStorage 恢复本地字典
+      this.loadLocalDicts();
+      // 从 GitHub 拉取共享字典索引
+      await this.fetchSharedDicts();
+      this.render();
+    },
+
+    /**
+     * 从 localStorage 恢复字典（仅小字典，大字典只存元数据）
+     */
+    loadLocalDicts() {
+      try {
+        const saved = localStorage.getItem(this.STORAGE_KEY);
+        if (saved) {
+          const items = JSON.parse(saved);
+          this.dicts = items;
+          Logger.info('从本地恢复 ' + items.length + ' 个字典');
+        }
+      } catch (e) {
+        Logger.warn('本地字典恢复失败');
+      }
+    },
+
+    /**
+     * 保存字典到 localStorage
+     */
+    saveLocalDicts() {
+      try {
+        // 只保存元数据（不含 data 数组），大字典从 GitHub 加载
+        const meta = this.dicts.map(d => ({
+          id: d.id, name: d.name, size: d.size, lines: d.lines,
+          uniqueLines: d.uniqueLines, duplicates: d.duplicates,
+          isShared: d.isShared || false,
+        }));
+        localStorage.setItem(this.STORAGE_KEY, JSON.stringify(meta));
+      } catch (e) {
+        Logger.warn('本地字典保存失败: ' + e.message);
+      }
+    },
+
+    /**
+     * 从 GitHub 拉取共享字典列表
+     */
+    async fetchSharedDicts() {
+      const indexUrl = 'https://raw.githubusercontent.com/' + this.repoOwner + '/' + this.repoName + '/master/dicts/index.json';
+      this.dictIndexUrl = indexUrl;
+
+      try {
+        const resp = await fetch(indexUrl, { cache: 'no-cache' });
+        if (resp.ok) {
+          const index = await resp.json();
+          this.sharedDicts = index.dicts || [];
+
+          // 将共享字典合并到本地列表（仅元数据，不加载内容）
+          for (const sd of this.sharedDicts) {
+            const exists = this.dicts.find(d => d.id === sd.id);
+            if (!exists) {
+              this.dicts.push({
+                id: sd.id,
+                name: sd.name,
+                size: sd.size,
+                lines: sd.lines,
+                uniqueLines: sd.uniqueLines,
+                duplicates: sd.duplicates || 0,
+                data: null, // 延迟加载
+                isShared: true,
+                sharedUrl: 'https://raw.githubusercontent.com/' + this.repoOwner + '/' + this.repoName + '/master/dicts/' + sd.filename,
+              });
+            }
+          }
+
+          if (this.sharedDicts.length > 0) {
+            Logger.success('从云端加载了 ' + this.sharedDicts.length + ' 个共享字典');
+          }
+        }
+      } catch (e) {
+        // 静默失败，用户仍可使用本地上传
+        Logger.info('未连接到云端字典（离线模式）');
+      }
+    },
+
+    /**
+     * 加载共享字典的实际数据
+     */
+    async loadSharedDictData(dict) {
+      if (!dict.isShared || !dict.sharedUrl) return null;
+      if (dict.data) return dict.data; // 已缓存
+
+      try {
+        Logger.info('正在下载字典: ' + dict.name + ' ...');
+        const resp = await fetch(dict.sharedUrl);
+        if (!resp.ok) throw new Error('下载失败');
+        const text = await resp.text();
+        const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0 && l.length < 128);
+        dict.data = Array.from(new Set(lines));
+        dict.lines = lines.length;
+        dict.uniqueLines = dict.data.length;
+        Logger.success('字典已下载: ' + dict.name + ' (' + this.formatCount(dict.data.length) + ' 条)');
+        this.render();
+        return dict.data;
+      } catch (e) {
+        Logger.error('字典下载失败: ' + dict.name + ' - ' + e.message);
+        showToast('字典下载失败: ' + dict.name, 'error');
+        return null;
+      }
+    },
+
+    /**
+     * 上传字典到 GitHub 仓库（需要 Token）
+     */
+    async uploadToGitHub(dict, token) {
+      if (!token) {
+        showToast('需要 GitHub Token 才能上传共享字典', 'warn');
+        return false;
+      }
+
+      const filename = dict.id + '.txt';
+      const content = dict.data.join('\n');
+      const base64 = btoa(unescape(encodeURIComponent(content)));
+
+      try {
+        // 1. 上传字典文件
+        const fileUrl = 'https://api.github.com/repos/' + this.repoOwner + '/' + this.repoName + '/contents/dicts/' + filename;
+        const fileBody = {
+          message: '添加字典: ' + dict.name,
+          content: base64,
+        };
+
+        const fileResp = await fetch(fileUrl, {
+          method: 'PUT',
+          headers: {
+            Authorization: 'token ' + token,
+            Accept: 'application/vnd.github+json',
+          },
+          body: JSON.stringify(fileBody),
+        });
+
+        if (!fileResp.ok) {
+          const err = await fileResp.json();
+          throw new Error(err.message || '上传失败');
+        }
+
+        // 2. 更新索引文件
+        await this.updateDictIndex(dict, filename, token);
+
+        // 3. 更新本地状态
+        dict.isShared = true;
+        dict.sharedUrl = 'https://raw.githubusercontent.com/' + this.repoOwner + '/' + this.repoName + '/master/dicts/' + filename;
+        this.saveLocalDicts();
+
+        Logger.success('字典已上传到云端: ' + dict.name);
+        showToast('☁️ 字典已共享到云端！', 'success');
+        return true;
+      } catch (e) {
+        Logger.error('上传失败: ' + e.message);
+        showToast('上传失败: ' + e.message, 'error');
+        return false;
+      }
+    },
+
+    /**
+     * 更新 dicts/index.json
+     */
+    async updateDictIndex(newDict, filename, token) {
+      const indexUrl = 'https://api.github.com/repos/' + this.repoOwner + '/' + this.repoName + '/contents/dicts/index.json';
+      let existingIndex = { dicts: [] };
+      let sha = null;
+
+      // 获取现有索引
+      try {
+        const resp = await fetch(indexUrl, {
+          headers: { Authorization: 'token ' + token, Accept: 'application/vnd.github+json' },
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          sha = data.sha;
+          const content = JSON.parse(atob(data.content));
+          existingIndex = content;
+        }
+      } catch (e) { /* 文件不存在，从头创建 */ }
+
+      // 添加新字典
+      const existingIdx = existingIndex.dicts.findIndex(d => d.id === newDict.id);
+      const entry = {
+        id: newDict.id,
+        name: newDict.name,
+        filename: filename,
+        size: newDict.size,
+        lines: newDict.lines,
+        uniqueLines: newDict.uniqueLines,
+        duplicates: newDict.duplicates || 0,
+        uploadedAt: new Date().toISOString(),
+      };
+
+      if (existingIdx >= 0) {
+        existingIndex.dicts[existingIdx] = entry;
+      } else {
+        existingIndex.dicts.push(entry);
+      }
+
+      const newContent = btoa(unescape(encodeURIComponent(JSON.stringify(existingIndex, null, 2))));
+      const body = {
+        message: '更新字典索引: ' + newDict.name,
+        content: newContent,
+      };
+      if (sha) body.sha = sha;
+
+      await fetch(indexUrl, {
+        method: 'PUT',
+        headers: {
+          Authorization: 'token ' + token,
+          Accept: 'application/vnd.github+json',
+        },
+        body: JSON.stringify(body),
+      });
+    },
 
     addFile(file) {
       const reader = new FileReader();
       reader.onload = (e) => {
         const text = e.target.result;
-        // 处理可能的 gzip 压缩（简单判断，纯文本处理）
         const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0 && l.length < 128);
         if (lines.length === 0) {
           showToast('字典文件为空或格式不正确', 'error');
@@ -119,18 +344,19 @@
           name: file.name,
           size: file.size,
           lines: lines.length,
-          data: lines,
+          data: Array.from(new Set(lines)),
+          uniqueLines: 0,
+          duplicates: 0,
+          isShared: false,
+          sharedUrl: null,
         };
-
-        // 去重
-        const unique = new Set(lines);
-        dict.data = Array.from(unique);
         dict.uniqueLines = dict.data.length;
         dict.duplicates = lines.length - dict.data.length;
 
         this.dicts.push(dict);
+        this.saveLocalDicts();
         this.render();
-        Logger.success('字典已加载: ' + file.name + ' (' + this.formatCount(lines.length) + ' 行, ' + this.formatSize(file.size) + ')');
+        Logger.success('字典已加载: ' + file.name + ' (' + this.formatCount(dict.uniqueLines) + ' 行, ' + this.formatSize(file.size) + ')');
         showToast('✅ 字典 "' + file.name + '" 已加载', 'success');
       };
       reader.readAsText(file);
@@ -141,6 +367,7 @@
       if (idx >= 0) {
         const name = this.dicts[idx].name;
         this.dicts.splice(idx, 1);
+        this.saveLocalDicts();
         this.render();
         Logger.info('字典已移除: ' + name);
       }
@@ -160,7 +387,6 @@
 
     render() {
       dom.dictCount.textContent = this.dicts.length + ' 个字典';
-      // 更新右上角徽章
       const badge = document.getElementById('dictBadge');
       if (badge) badge.textContent = this.dicts.length;
 
@@ -174,10 +400,13 @@
       }
 
       dom.dictList.innerHTML = this.dicts.map(d => `
-        <div class="dict-item">
-          <span class="dict-item-icon">📄</span>
+        <div class="dict-item ${d.isShared ? 'dict-shared' : ''}">
+          <span class="dict-item-icon">${d.isShared ? '☁️' : '📄'}</span>
           <div class="dict-item-info">
-            <div class="dict-item-name" title="${d.name}">${d.name}</div>
+            <div class="dict-item-name" title="${d.name}">
+              ${d.name}
+              ${d.isShared ? '<span class="shared-tag">共享</span>' : '<span class="shared-tag local-tag">本地</span>'}
+            </div>
             <div class="dict-item-meta">
               <span>${this.formatCount(d.uniqueLines || d.lines)} 条</span>
               <span>${this.formatSize(d.size)}</span>
@@ -185,18 +414,65 @@
             </div>
           </div>
           <div class="dict-item-actions">
+            ${!d.isShared ? '<button title="共享到云端" data-dict-share="' + d.id + '" style="font-size:0.8rem;">☁️</button>' : ''}
             <button title="移除" data-dict-id="${d.id}">🗑️</button>
           </div>
         </div>
       `).join('');
 
-      // 绑定删除事件
+      // 删除事件
       dom.dictList.querySelectorAll('[data-dict-id]').forEach(btn => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
           this.remove(btn.dataset.dictId);
         });
       });
+
+      // 共享事件
+      dom.dictList.querySelectorAll('[data-dict-share]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const dict = this.dicts.find(d => d.id === btn.dataset.dictShare);
+          if (dict) this.promptShareDict(dict);
+        });
+      });
+    },
+
+    /**
+     * 弹出对话框让用户输入 GitHub Token 以上传
+     */
+    async promptShareDict(dict) {
+      const token = prompt(
+        '🔐 需要 GitHub Token 才能上传共享字典\n\n' +
+        '获取 Token: https://github.com/settings/tokens\n' +
+        '需要勾选 "repo" 权限\n\n' +
+        '请输入你的 GitHub Token:'
+      );
+
+      if (!token || token.trim().length < 10) return;
+
+      showToast('正在上传字典到云端...', '');
+      const ok = await this.uploadToGitHub(dict, token.trim());
+      if (ok) {
+        this.render();
+        // 触发 GitHub Pages 重新部署（可选）
+        this.triggerPagesDeploy(token.trim());
+      }
+    },
+
+    /**
+     * 触发 GitHub Pages 重新部署
+     */
+    async triggerPagesDeploy(token) {
+      try {
+        await fetch('https://api.github.com/repos/' + this.repoOwner + '/' + this.repoName + '/pages/builds', {
+          method: 'POST',
+          headers: {
+            Authorization: 'token ' + token,
+            Accept: 'application/vnd.github+json',
+          },
+        });
+      } catch (e) { /* 静默 */ }
     },
   };
 
@@ -1301,7 +1577,9 @@
       Logger.warn('⚠️ GPU 不可用，将使用 CPU 计算（速度较慢）');
     }
 
-    DictManager.render();
+    // 初始化字典管理器（加载本地 + 拉取云端）
+    await DictManager.init();
+
     TaskManager.render();
     Logger.info('🎯 系统就绪，等待上传字典和 CAP 文件');
   }

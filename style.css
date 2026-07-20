@@ -720,6 +720,29 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.shared-tag {
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: rgba(6, 182, 212, 0.15);
+  color: var(--gpu-cyan);
+  flex-shrink: 0;
+  font-weight: 400;
+}
+
+.local-tag {
+  background: rgba(245, 158, 11, 0.12);
+  color: var(--text-accent);
+}
+
+.dict-shared {
+  border-left: 2px solid rgba(6, 182, 212, 0.3);
 }
 
 .dict-item-meta {
