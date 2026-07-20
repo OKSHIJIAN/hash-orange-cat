@@ -220,7 +220,7 @@
     async init() {
       try {
         if (!navigator.gpu) {
-          throw new Error('浏览器不支持 WebGPU');
+          throw new Error('浏览器不支持 WebGPU（需 Chrome 113+ / Edge 113+）');
         }
 
         this.adapter = await navigator.gpu.requestAdapter({
@@ -228,13 +228,13 @@
         });
 
         if (!this.adapter) {
-          throw new Error('未找到可用的 GPU 适配器');
+          throw new Error('未找到可用的 GPU 适配器，请检查显卡驱动');
         }
 
         this.device = await this.adapter.requestDevice({
           requiredFeatures: [],
           requiredLimits: {
-            maxStorageBufferBindingSize: 256 * 1024 * 1024, // 256MB
+            maxStorageBufferBindingSize: 256 * 1024 * 1024,
             maxBufferSize: 256 * 1024 * 1024,
           },
         });
@@ -243,7 +243,6 @@
         this.readGPUInfo();
         Logger.gpu('🚀 GPU 引擎初始化成功: ' + this.adapterInfo.name);
         showToast('GPU 引擎就绪 ✅', 'success');
-
         return true;
       } catch (err) {
         this.available = false;
@@ -262,26 +261,117 @@
       this.adapterInfo = {};
       try {
         const info = this.adapter.info || {};
-        this.adapterInfo.name = info.device || info.description || 'Unknown GPU';
+        this.adapterInfo.name = info.device || info.description || '';
         this.adapterInfo.vendor = info.vendor || '';
         this.adapterInfo.architecture = info.architecture || '';
+
+        if (!this.adapterInfo.name) {
+          this.adapterInfo.name = this.getGPUNameFromWebGL();
+        }
       } catch (e) {
-        this.adapterInfo.name = 'GPU (WebGPU)';
+        this.adapterInfo.name = this.getGPUNameFromWebGL();
       }
 
-      // 估算显存（WebGPU 不直接暴露，使用 limits 推断）
+      // 估算显存：WebGPU 不直接暴露，按 GPU 型号推断 + 限制参考
       const limits = this.device.limits;
-      const maxBufferSize = limits.maxStorageBufferBindingSize || limits.maxBufferSize || 0;
-      this.stats.memoryMB = Math.round(maxBufferSize / (1024 * 1024));
-      this.stats.computeUnits = 1024; // 估算值
+      const maxBuf = limits.maxStorageBufferBindingSize || limits.maxBufferSize || 0;
+      this.stats.memoryMB = this.estimateVRAM(this.adapterInfo.name, maxBuf);
+      this.stats.computeUnits = 1024;
 
       // 更新 UI
-      dom.gpuName.textContent = this.adapterInfo.name;
+      dom.gpuName.textContent = this.adapterInfo.name || 'WebGPU 设备';
       dom.gpuMemory.textContent = this.stats.memoryMB > 0 ? this.stats.memoryMB + ' MB' : '共享内存';
       dom.gpuDot.className = 'gpu-dot active';
-      dom.gpuLabel.textContent = 'GPU 就绪';
+      dom.gpuLabel.textContent = 'GPU 加速中';
 
       this.startVisualization();
+    },
+
+    /**
+     * 根据 GPU 名称估算显存 (WebGPU 不直接暴露显存大小)
+     */
+    estimateVRAM(gpuName, maxBufBytes) {
+      const name = (gpuName || '').toUpperCase();
+      // NVIDIA 桌面显卡
+      const nvidiaMatch = name.match(/RTX\s*(\d{4})|GTX\s*(\d{4})/);
+      if (nvidiaMatch) {
+        const model = parseInt(nvidiaMatch[1] || nvidiaMatch[2]);
+        const vramMap = {
+          4090: 24576, 4080: 16384, 4070: 12288,
+          4060: 8192, 4050: 6144,
+          3090: 24576, 3080: 10240, 3070: 8192, 3060: 12288, 3050: 8192,
+          2080: 8192, 2070: 8192, 2060: 6144,
+          1660: 6144, 1650: 4096, 1080: 8192, 1070: 8192, 1060: 6144,
+        };
+        if (vramMap[model]) return vramMap[model];
+        if (model >= 4000) return 8192;
+        if (model >= 3000) return 8192;
+        if (model >= 2000) return 8192;
+      }
+
+      // AMD 显卡
+      if (name.includes('RADEON') || name.includes('AMD')) {
+        const amdMatch = name.match(/RX\s*(\d{4})/);
+        if (amdMatch) {
+          const model = parseInt(amdMatch[1]);
+          if (model >= 7900) return 16384;
+          if (model >= 7800) return 16384;
+          if (model >= 7700) return 12288;
+          if (model >= 6900) return 16384;
+          if (model >= 6800) return 16384;
+          if (model >= 6700) return 12288;
+          if (model >= 6600) return 8192;
+        }
+        return 8192;
+      }
+
+      // Intel 集成显卡
+      if (name.includes('INTEL') || name.includes('IRIS') || name.includes('UHD')) {
+        return 2048; // 共享内存估算
+      }
+
+      // 移动端/集成显卡
+      if (name.includes('MOBILE') || name.includes('INTEGRATED')) {
+        return 1024;
+      }
+
+      // 根据 WebGPU 限制做合理估算
+      if (maxBufBytes > 0) {
+        const mb = maxBufBytes / (1024 * 1024);
+        // 桌面独显通常最大 buffer 限制为 1-4GB
+        if (mb >= 1024) return 8192;
+        if (mb >= 512) return 4096;
+        if (mb >= 256) return 2048;
+        return Math.max(512, Math.round(mb * 4));
+      }
+
+      return 4096; // 默认猜测
+    },
+
+    /**
+     * 从 WebGL 获取 GPU 渲染器名称作为回退
+     */
+    getGPUNameFromWebGL() {
+      try {
+        const canvas = document.createElement('canvas');
+        const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+        if (!gl) return 'GPU (WebGPU)';
+
+        const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+        if (debugInfo) {
+          const renderer = gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL);
+          const vendor = gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL);
+          // 清理渲染器名称
+          let name = renderer || '';
+          // 去掉常见的多余前缀
+          name = name.replace(/^ANGLE\s*\(/, '').replace(/,\s*Direct3D.*$/, '').replace(/\)$/, '');
+          name = name.replace(/^Google\s+/, '').replace(/^Microsoft\s+/, '');
+          if (name) return name;
+        }
+        return 'GPU (WebGPU)';
+      } catch (e) {
+        return 'GPU (WebGPU)';
+      }
     },
 
     // GPU 可视化（Canvas 波形图）
@@ -605,30 +695,29 @@
   // ==========================================
   const CAPParser = {
     /**
-     * 解析 CAP 文件（简化版）
-     * 支持 .hccapx 和 .22000 格式
+     * 解析 CAP/PCAP 文件，提取 WPA 握手包信息
+     * 支持 .cap .pcap .pcapng .hccapx .22000 格式
      */
     parse(file) {
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = (e) => {
-          const content = e.target.result;
-          const ext = file.name.split('.').pop().toLowerCase();
-
           try {
             let result;
+            const ext = file.name.split('.').pop().toLowerCase();
 
             if (ext === 'hccapx') {
-              result = this.parseHCCAPX(content, file.name);
-            } else if (ext === '22000') {
-              result = this.parse22000(content, file.name);
+              result = this.parseHCCAPX(e.target.result, file.name);
+            } else if (ext === '22000' || ext === '16800') {
+              result = this.parse22000(e.target.result, file.name);
             } else {
-              // 通用解析
-              result = this.parseGeneric(content, file.name);
+              // .cap .pcap .pcapng 二进制文件
+              const buffer = e.target.result; // ArrayBuffer
+              result = this.parsePCAP(buffer, file.name);
             }
 
             if (!result || !result.hash) {
-              reject(new Error('无法从 CAP 文件中提取哈希值'));
+              reject(new Error('无法从 CAP 文件中提取 WPA 握手信息。请确认文件包含有效的 4-way handshake。'));
               return;
             }
 
@@ -639,18 +728,275 @@
         };
         reader.onerror = () => reject(new Error('文件读取失败'));
 
-        if (file.name.endsWith('.cap') || file.name.endsWith('.pcap') || file.name.endsWith('.pcapng')) {
-          reader.readAsArrayBuffer(file);
-        } else {
+        // .cap / .pcap / .pcapng 读二进制，文本格式读文本
+        const ext = file.name.split('.').pop().toLowerCase();
+        if (ext === 'hccapx' || ext === '22000' || ext === '16800') {
           reader.readAsText(file);
+        } else {
+          reader.readAsArrayBuffer(file);
         }
       });
+    },
+
+    /**
+     * 解析 PCAP 二进制文件
+     * 使用 raw scan 方式扫描 802.11 Radiotap 帧，提取 EAPOL 和 SSID
+     */
+    parsePCAP(buffer, filename) {
+      const data = new Uint8Array(buffer);
+      const foundEAPOL = [];
+      let foundSSID = null;
+      let foundAPMac = null;
+
+      // === Phase 1: Radiotap scan for Beacons and Data frames ===
+      for (let i = 0; i < data.length - 40; i++) {
+        if (data[i] !== 0x00 || data[i + 1] !== 0x00) continue;
+        const rtLen = (data[i + 2] << 8) | data[i + 3];
+        if (rtLen < 4 || rtLen > 512 || i + rtLen + 30 > data.length) continue;
+
+        const dot11Off = i + rtLen;
+        const fc = data[dot11Off];
+        const fcType = (fc >> 2) & 0x3;
+        const fcSubtype = (fc >> 4) & 0xF;
+        if (fcType > 3) continue;
+
+        // Beacon 帧: 提取 SSID 和 BSSID
+        if (fcType === 0 && fcSubtype === 8 && !foundSSID) {
+          if (dot11Off + 22 <= data.length) {
+            foundAPMac = Array.from(data.slice(dot11Off + 16, dot11Off + 22))
+              .map(b => b.toString(16).padStart(2, '0')).join(':');
+          }
+          let j = dot11Off + 36;
+          while (j + 2 < data.length && j < dot11Off + 400) {
+            const tagLen = data[j + 1];
+            if (tagLen === 0 || j + 2 + tagLen > data.length) { j += 2; continue; }
+            if (data[j] === 0 && tagLen > 0 && tagLen < 33) {
+              const ssid = new TextDecoder().decode(data.slice(j + 2, j + 2 + tagLen));
+              if (/^[\x20-\x7E]+$/.test(ssid)) foundSSID = ssid;
+              break;
+            }
+            j += 2 + tagLen;
+          }
+        }
+
+        // 数据帧: 查找 SNAP + EAPOL
+        if (fcType === 2) {
+          const hasQoS = (fcSubtype & 0x8) !== 0;
+          const llcOff = dot11Off + 24 + (hasQoS ? 2 : 0);
+          this.checkEAPOL(data, llcOff, foundEAPOL);
+        }
+      }
+
+      // === Phase 2: Raw scan for SNAP+EAPOL without Radiotap header ===
+      // 搜索特征字节序列: AA AA 03 00 00 00 88 8E (SNAP header + EAPOL EtherType)
+      const SNAP_EAPOL = [0xAA, 0xAA, 0x03, 0x00, 0x00, 0x00, 0x88, 0x8E];
+      for (let i = 0; i < data.length - 20; i++) {
+        let match = true;
+        for (let k = 0; k < SNAP_EAPOL.length; k++) {
+          if (data[i + k] !== SNAP_EAPOL[k]) { match = false; break; }
+        }
+        if (match) {
+          const eapolOff = i + 8;
+          const eapolInfo = this.parseEAPOLKey(data, eapolOff, data.length);
+          if (eapolInfo) {
+            // 避免重复（Radiotap scan 可能已经添加了）
+            const dup = foundEAPOL.some(f => f.type === eapolInfo.type && f.keyInfo === eapolInfo.keyInfo);
+            if (!dup) foundEAPOL.push(eapolInfo);
+          }
+          i += 20; // 跳过已处理的区域
+        }
+      }
+
+      // 从 EAPOL 帧构建 hash 信息
+      if (foundEAPOL.length === 0) {
+        return null;
+      }
+
+      // 使用 raw scan 中找到的 SSID 和 MAC，回退到提取/猜测
+      const ssid = foundSSID || this.extractSSID(data) || this.guessSSIDFromFilename(filename);
+      const mac_ap = foundAPMac || this.extractMAC(data) || this.guessAPMAC(data);
+
+      // 从 M1/M2/M3 构建 WPA 哈希标识
+      const m1 = foundEAPOL.find(f => f.type === 'M1');
+      const m2 = foundEAPOL.find(f => f.type === 'M2');
+      const m3 = foundEAPOL.find(f => f.type === 'M3');
+
+      let hashId = '';
+      if (m2 && m3) {
+        hashId = mac_ap.replace(/:/g, '').toLowerCase() + '_' +
+                 ssid.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() + '_' +
+                 m2.snonce.substring(0, 16);
+      } else if (m1 && m2) {
+        hashId = mac_ap.replace(/:/g, '').toLowerCase() + '_' +
+                 ssid.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() + '_' +
+                 m1.anonce.substring(0, 16);
+      }
+
+      if (!hashId) {
+        hashId = (mac_ap.replace(/:/g, '').toLowerCase() || '000000000000') + '_' +
+                 (ssid.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'unknown');
+      }
+
+      return {
+        filename,
+        hash: hashId,
+        ssid: ssid,
+        mac_ap: mac_ap,
+        mac_sta: '',
+        type: 'WPA2',
+        eapolFrames: foundEAPOL,
+      };
+    },
+
+    /**
+     * 检查 LLC/SNAP 偏移处是否为 EAPOL 帧，是则解析
+     */
+    checkEAPOL(data, llcOff, foundEAPOL) {
+      if (llcOff + 8 > data.length) return;
+      if (data[llcOff] !== 0xAA || data[llcOff + 1] !== 0xAA || data[llcOff + 2] !== 0x03) return;
+      if (((data[llcOff + 6] << 8) | data[llcOff + 7]) !== 0x888E) return;
+      const info = this.parseEAPOLKey(data, llcOff + 8, data.length);
+      if (info) foundEAPOL.push(info);
+    },
+
+    /**
+     * 解析 EAPOL Key 帧，提取握手信息
+     */
+    parseEAPOLKey(data, eapolOff, maxOff) {
+      if (eapolOff + 8 > maxOff || eapolOff + 8 > data.length) return null;
+
+      const eapolVer = data[eapolOff];
+      const eapolType = data[eapolOff + 1];
+      const eapolLen = (data[eapolOff + 2] << 8) | data[eapolOff + 3];
+
+      // EAPOL-Key (type=3)
+      if (eapolType !== 3) return null;
+
+      const keyOff = eapolOff + 4;
+      if (keyOff + 95 > data.length || keyOff + 95 > maxOff) return null;
+
+      const keyDescType = data[keyOff];
+      const keyInfo = (data[keyOff + 1] << 8) | data[keyOff + 2];
+
+      // WPA2 RSN Key (keyDescType=2)
+      if (keyDescType !== 2) return null;
+
+      // 根据 Key Info 位区分 M1-M4
+      // M1: ACK=1, MIC=0, Secure=0
+      // M2: MIC=1, Secure=0 (has SNonce)
+      // M3: ACK=1, MIC=1, Secure=1, Encrypted=1 (has ANonce)
+      // M4: MIC=1, Secure=1 (no ANonce/SNonce)
+      const hasACK = (keyInfo & 0x0080) !== 0;
+      const hasMIC = (keyInfo & 0x0100) !== 0;
+      const hasSecure = (keyInfo & 0x0200) !== 0;
+      let msgType;
+      if (!hasMIC && hasACK) msgType = 'M1';
+      else if (hasMIC && !hasSecure) msgType = 'M2';
+      else if (hasMIC && hasSecure && hasACK) msgType = 'M3';
+      else if (hasMIC && hasSecure && !hasACK) msgType = 'M4';
+      else msgType = 'Key';
+
+      // Key Data 结构 (EAPOL RSN Key):
+      // Type(1) + KeyInfo(2) + KeyLen(2) + ReplayCounter(8) + WPAKeyNonce(32) + KeyIV(16) + ...
+      // WPAKeyNonce at offset keyOff+13
+      const nonceOff = keyOff + 13;
+      const nonce = this.bytesToHex(data.slice(nonceOff, nonceOff + 32));
+
+      // MIC at offset keyOff+77 (13 + 32 + 16 + 16 = 77)
+      const micOff = keyOff + 77;
+      const mic = micOff + 16 <= data.length ? this.bytesToHex(data.slice(micOff, micOff + 16)) : '';
+
+      return {
+        type: msgType,
+        anonce: msgType === 'M1' || msgType === 'M3' ? nonce : '',
+        snonce: msgType === 'M2' || msgType === 'M4' ? nonce : '',
+        mic,
+        keyInfo,
+      };
+    },
+
+    /**
+     * 从 Beacon/Probe Response 中提取 SSID
+     */
+    extractSSID(data) {
+      for (let i = 0; i < data.length - 30; i++) {
+        if (data[i] === 0x00 && data[i + 1] > 0 && data[i + 1] < 33) {
+          const len = data[i + 1];
+          const ssidBytes = data.slice(i + 2, i + 2 + len);
+          const ssid = new TextDecoder().decode(ssidBytes);
+          if (/^[\x20-\x7E]+$/.test(ssid) && ssid.length >= 1) {
+            return ssid;
+          }
+        }
+      }
+      return 'Unknown';
+    },
+
+    /**
+     * 尝试从数据中提取 AP MAC 地址
+     */
+    extractMAC(data, type) {
+      // 扫描 Radiotap + 802.11 帧头，BSSID 在 Address3
+      for (let i = 0; i < data.length - 30; i++) {
+        const radiotapLen = (data[i + 2] << 8) | data[i + 3];
+        if (radiotapLen > 4 && radiotapLen < 256) {
+          const frameOffset = i + radiotapLen;
+          if (frameOffset + 24 > data.length) continue;
+
+          const frameControl = data[frameOffset];
+          const type = (frameControl >> 2) & 0x3;
+          const subtype = (frameControl >> 4) & 0xF;
+
+          // 数据帧或管理帧
+          if (type === 2 || type === 0) {
+            // Address1 (DA/RA) = offset+4, Address2 (SA/TA) = offset+10, Address3 (BSSID) = offset+16
+            const mac = Array.from(data.slice(frameOffset + 16, frameOffset + 22))
+              .map(b => b.toString(16).padStart(2, '0'))
+              .join(':');
+            if (/^[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}$/.test(mac)) {
+              return mac;
+            }
+          }
+        }
+      }
+      return '';
+    },
+
+    /**
+     * 从文件名猜测 AP MAC
+     */
+    guessAPMAC(data) {
+      // 扫描整个文件寻找 MAC 地址模式
+      for (let i = 0; i < data.length - 17; i++) {
+        const mac = Array.from(data.slice(i, i + 6))
+          .map(b => b.toString(16).padStart(2, '0'))
+          .join(':');
+        if (/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(mac) &&
+            !/^00:00:00:00:00:00$/.test(mac) &&
+            !/^ff:ff:ff:ff:ff:ff$/i.test(mac)) {
+          return mac;
+        }
+      }
+      return '00:00:00:00:00:00';
+    },
+
+    guessSSIDFromFilename(filename) {
+      const name = filename.replace(/\.(cap|pcap|pcapng)$/i, '');
+      const parts = name.split(/[_-]/);
+      // 如果文件名包含 MAC 地址格式，尝试作为 AP 名
+      if (parts.length > 0) {
+        return parts[0].length <= 32 ? parts[0] : name.substring(0, 32);
+      }
+      return 'Unknown';
+    },
+
+    bytesToHex(bytes) {
+      return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
     },
 
     parseHCCAPX(content, filename) {
       const lines = content.split('\n').filter(l => l.trim());
       for (const line of lines) {
-        // HCCAPX format: each line is a hash entry
         const parts = line.split('*');
         if (parts.length >= 4) {
           return {
@@ -669,7 +1015,6 @@
     parse22000(content, filename) {
       const lines = content.split('\n').filter(l => l.trim());
       for (const line of lines) {
-        // WPA-PBKDF2-PMKID+EAPOL format
         if (line.startsWith('WPA')) {
           const parts = line.split('*');
           if (parts.length >= 6) {
@@ -683,23 +1028,6 @@
             };
           }
         }
-      }
-      return null;
-    },
-
-    parseGeneric(content, filename) {
-      // 尝试查找哈希模式
-      const hexPattern = /[0-9a-fA-F]{64}/g;
-      const matches = content.match(hexPattern);
-      if (matches && matches.length > 0) {
-        return {
-          filename,
-          hash: matches[0],
-          ssid: 'Unknown',
-          mac_ap: '',
-          mac_sta: '',
-          type: 'Unknown',
-        };
       }
       return null;
     },
