@@ -1,0 +1,278 @@
+/**
+ * AiPay 集成 — 哈希橘猫会员系统
+ * 纯前端方案（无后端）
+ */
+
+(function () {
+  'use strict';
+
+  // ==========================================
+  // 配置
+  // ==========================================
+  const AIPAY_API_BASE = 'https://ipfqosxfiblaafciytzn.supabase.co/functions/v1/make-server-41dc007f';
+  const AIPAY_API_KEY = 'aip_441t64166l5z6s274j563k433l3y';
+  const AIPAY_PROJECT_ID = '1c5m0t3r23';
+  const AIPAY_PRODUCT = 'cat';
+  const AIPAY_CHECKOUT = 'https://aipay.vibstore.org/buy';
+  const AIPAY_AUTH_URL = 'https://aipay.vibstore.org/auth/embedded?project=' + AIPAY_PROJECT_ID;
+
+  const LS_USER_KEY = 'aipay_user';
+  const LS_MEMBER_KEY = 'aipay_membership';
+  const LS_FREE_USED_KEY = 'aipay_free_used';
+
+  // DOM
+  const vipArea = document.getElementById('vipArea');
+  const btnVip = document.getElementById('btnVip');
+  const btnLogin = document.getElementById('btnLogin');
+  const vipInfo = document.getElementById('vipInfo');
+  const vipBadge = document.getElementById('vipBadge');
+  const vipUser = document.getElementById('vipUser');
+  const loginOverlay = document.getElementById('aipayLoginOverlay');
+  const loginIframe = document.getElementById('aipayLoginIframe');
+  const loginClose = document.getElementById('aipayLoginClose');
+
+  // ==========================================
+  // 用户状态管理
+  // ==========================================
+  let currentUser = null;
+  let membership = null;
+
+  function loadUser() {
+    try {
+      const saved = localStorage.getItem(LS_USER_KEY);
+      if (saved) {
+        currentUser = JSON.parse(saved);
+        return currentUser;
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  function saveUser(user) {
+    currentUser = user;
+    localStorage.setItem(LS_USER_KEY, JSON.stringify(user));
+  }
+
+  function clearUser() {
+    currentUser = null;
+    membership = null;
+    localStorage.removeItem(LS_USER_KEY);
+    localStorage.removeItem(LS_MEMBER_KEY);
+  }
+
+  // ==========================================
+  // 会员状态查询
+  // ==========================================
+  async function checkMembership(userId) {
+    if (!userId) return null;
+    try {
+      const res = await fetch(
+        AIPAY_API_BASE + '/api/check?user_id=' + encodeURIComponent(userId) + '&product=' + AIPAY_PRODUCT,
+        { headers: { 'X-Api-Key': AIPAY_API_KEY } }
+      );
+      if (!res.ok) return null;
+      return await res.json(); // { active, plan_name, days_left, lifetime }
+    } catch (e) {
+      console.error('[AiPay] check error:', e);
+      return null;
+    }
+  }
+
+  // ==========================================
+  // UI 渲染
+  // ==========================================
+  function render() {
+    if (!currentUser) {
+      // 未登录
+      btnLogin.style.display = '';
+      btnVip.style.display = 'none';
+      vipInfo.style.display = 'none';
+      return;
+    }
+
+    // 已登录
+    btnLogin.style.display = 'none';
+    vipUser.textContent = currentUser.name || currentUser.email || currentUser.user_id;
+
+    if (membership && membership.active) {
+      // 已开通 VIP
+      btnVip.style.display = 'none';
+      vipInfo.style.display = '';
+      let badgeText = '✓ ' + (membership.plan_name || 'VIP');
+      if (membership.lifetime) {
+        badgeText += ' 永久';
+      } else if (membership.days_left !== null && membership.days_left > 0) {
+        badgeText += ' 剩余 ' + membership.days_left + ' 天';
+      }
+      vipBadge.textContent = badgeText;
+    } else {
+      // 未开通 VIP
+      btnVip.style.display = '';
+      vipInfo.style.display = 'none';
+    }
+  }
+
+  // ==========================================
+  // 登录流程（iframe + postMessage）
+  // ==========================================
+  function openLogin() {
+    loginIframe.src = AIPAY_AUTH_URL;
+    loginOverlay.style.display = 'flex';
+  }
+
+  function closeLogin() {
+    loginOverlay.style.display = 'none';
+    loginIframe.src = '';
+  }
+
+  // 监听 AiPay iframe 的 postMessage
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'aipay:auth') {
+      const payload = e.data.payload;
+      if (payload && payload.user_id) {
+        saveUser({
+          user_id: payload.user_id,
+          email: payload.email || '',
+          name: payload.name || payload.email || payload.user_id,
+          session_token: payload.session_token || '',
+        });
+        closeLogin();
+        refreshMembership();
+        render();
+        if (typeof showToast === 'function') {
+          showToast('🎉 登录成功！欢迎 ' + (payload.name || payload.email), 'success');
+        }
+      }
+    }
+  });
+
+  // ==========================================
+  // 会员状态刷新
+  // ==========================================
+  async function refreshMembership() {
+    if (!currentUser || !currentUser.user_id) return;
+    membership = await checkMembership(currentUser.user_id);
+    render();
+    return membership;
+  }
+
+  // ==========================================
+  // 跳转收银台
+  // ==========================================
+  function openCheckout() {
+    if (!currentUser || !currentUser.user_id) {
+      openLogin();
+      return;
+    }
+    const url = AIPAY_CHECKOUT + '/' + AIPAY_PRODUCT +
+      '?user_id=' + encodeURIComponent(currentUser.user_id) +
+      '&user_label=' + encodeURIComponent(currentUser.name || currentUser.email || currentUser.user_id);
+    window.open(url, '_blank');
+
+    // 打开收银台后，启动轮询（每 5 秒查一次，最多 3 分钟）
+    startPolling();
+  }
+
+  // ==========================================
+  // 支付后轮询检查
+  // ==========================================
+  let pollTimer = null;
+  function startPolling() {
+    stopPolling();
+    let elapsed = 0;
+    const maxTime = 180; // 3 分钟
+    pollTimer = setInterval(async () => {
+      elapsed += 5;
+      if (elapsed > maxTime) {
+        stopPolling();
+        return;
+      }
+      await refreshMembership();
+      if (membership && membership.active) {
+        stopPolling();
+        if (typeof showToast === 'function') {
+          showToast('🎉 会员开通成功！', 'success');
+        }
+        if (typeof Logger !== 'undefined') {
+          Logger.success('🎉 会员开通成功: ' + (membership.plan_name || 'VIP'));
+        }
+      }
+    }, 5000);
+  }
+
+  function stopPolling() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  // ==========================================
+  // 事件绑定
+  // ==========================================
+  btnLogin.addEventListener('click', openLogin);
+  btnVip.addEventListener('click', openCheckout);
+  loginClose.addEventListener('click', closeLogin);
+  loginOverlay.addEventListener('click', (e) => {
+    if (e.target === loginOverlay) closeLogin();
+  });
+
+  // ==========================================
+  // 初始化
+  // ==========================================
+  loadUser();
+  if (currentUser) {
+    refreshMembership();
+  }
+  render();
+
+  // 每 60 秒自动刷新会员状态
+  setInterval(refreshMembership, 60000);
+
+  // ==========================================
+  // 公开 API：给 app.js 调用
+  // ==========================================
+  window.AiPay = {
+    /** 是否已登录 */
+    isLoggedIn() { return !!currentUser; },
+    /** 是否已开通会员 */
+    isMember() { return !!(membership && membership.active); },
+    /** 获取当前用户 */
+    getUser() { return currentUser; },
+    /** 获取会员信息 */
+    getMembership() { return membership; },
+    /** 弹出登录框 */
+    openLogin() { openLogin(); },
+    /** 跳转收银台 */
+    openCheckout() { openCheckout(); },
+    /** 刷新会员状态 */
+    refreshMembership() { return refreshMembership(); },
+    /** 检查是否可以开始任务（未登录弹登录框，未开通会员检查任务数） */
+    async canStartTask() {
+      // 未登录 → 弹登录框
+      if (!currentUser) {
+        openLogin();
+        return false;
+      }
+      // 已开通会员 → 无限制
+      await refreshMembership();
+      if (membership && membership.active) {
+        return true;
+      }
+      // 未开通会员 → 只允许 1 次免费
+      const freeUsed = parseInt(localStorage.getItem(LS_FREE_USED_KEY)) || 0;
+      if (freeUsed >= 1) {
+        // 用掉免费额度 → 打开购买页面
+        openCheckout();
+        return false;
+      }
+      return true; // 首次免费
+    },
+
+    /** 标记免费额度已用 */
+    markFreeUsed() {
+      localStorage.setItem(LS_FREE_USED_KEY, '1');
+    },
+  };
+
+})();

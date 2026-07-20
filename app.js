@@ -735,14 +735,14 @@
           const x = i * barW;
           const barH = val * (H - 10);
 
-          // 渐变色
+          // 渐变色（金黄色系）
           const gradient = ctx.createLinearGradient(x, H, x, H - barH);
           if (val > 0.7) {
-            gradient.addColorStop(0, '#22C55E');
-            gradient.addColorStop(1, '#06B6D4');
+            gradient.addColorStop(0, '#FBBF24');
+            gradient.addColorStop(1, '#F59E0B');
           } else if (val > 0.3) {
-            gradient.addColorStop(0, '#F59E0B');
-            gradient.addColorStop(1, '#22C55E');
+            gradient.addColorStop(0, '#FCD34D');
+            gradient.addColorStop(1, '#F59E0B');
           } else {
             gradient.addColorStop(0, 'rgba(245,158,11,0.3)');
             gradient.addColorStop(1, 'rgba(245,158,11,0.1)');
@@ -754,7 +754,7 @@
 
         // 顶部发光效果
         const glowGrad = ctx.createLinearGradient(0, 0, 0, H);
-        glowGrad.addColorStop(0, 'rgba(34,197,94,0.08)');
+        glowGrad.addColorStop(0, 'rgba(245,158,11,0.08)');
         glowGrad.addColorStop(1, 'transparent');
         ctx.fillStyle = glowGrad;
         ctx.fillRect(0, 0, W, H);
@@ -1686,6 +1686,21 @@
           return;
         }
 
+        // AiPay 权限检查：未登录弹登录框，未开通会员限 1 个任务
+        if (typeof AiPay !== 'undefined') {
+          const allowed = await AiPay.canStartTask();
+          if (!allowed) {
+            // 标记被拦截的任务，render 中显示红字提示
+            task._blocked = true;
+            this.render();
+            return;
+          }
+          // 未开通会员，标记免费额度已用
+          if (!AiPay.isMember()) {
+            AiPay.markFreeUsed();
+          }
+        }
+
         // 确保所有预置字典已加载数据
         for (const dict of DictManager.dicts) {
           if (!dict.data && dict.isShared && dict.sharedUrl) {
@@ -1820,7 +1835,12 @@
         const speedText = t.speed > 0 ? GPUEngine.formatHashRate(t.speed) : '--';
 
         let actionBtn = '';
-        if (t.status === 'pending') {
+        let blockedHint = '';
+        if (t._blocked) {
+          // 被 AiPay 拦截 → 显示红字提示
+          actionBtn = '<button class="btn btn-accent btn-sm task-start-btn" data-task-id="' + t.id + '">▶ 开始</button>';
+          blockedHint = '<div class="task-blocked-hint">🔒 试用已结束，开通会员无限使用</div>';
+        } else if (t.status === 'pending') {
           actionBtn = '<button class="btn btn-accent btn-sm task-start-btn" data-task-id="' + t.id + '">▶ 开始</button>';
         } else if (t.status === 'running') {
           actionBtn = '<span style="color:var(--gpu-cyan);font-size:0.7rem;">⏳ 计算中...</span>';
@@ -1848,6 +1868,7 @@
               <span class="task-speed">${speedText} · ${elapsed}</span>
             </div>
             ${t.result ? '<div class="task-result">🔑 密码: ' + t.result + '</div>' : ''}
+            ${blockedHint}
             <div style="margin-top:8px;text-align:right;">${actionBtn}</div>
           </div>
         `;
@@ -2026,7 +2047,7 @@
 
   console.log('%c🐱 哈希橘猫 v2.0 GPU %cHash Orange Cat',
     'font-size:1.4em;font-weight:bold;color:#F59E0B;',
-    'color:#06B6D4;');
+    'color:#FBBF24;');
   console.log('%cWebGPU 加速字典破解引擎 | 一切计算均在本地完成 🔒',
     'color:#8b7355;');
 

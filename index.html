@@ -20,6 +20,20 @@
         <span class="brand-ver">v2.0 GPU</span>
       </div>
       <div class="topbar-actions">
+        <!-- AiPay 会员区 -->
+        <div class="vip-area" id="vipArea">
+          <button class="btn btn-vip" id="btnVip" style="display:none;">
+            <span>⭐ 开通 VIP</span>
+          </button>
+          <div class="vip-info" id="vipInfo" style="display:none;">
+            <span class="vip-badge" id="vipBadge">✓ VIP</span>
+            <span class="vip-user" id="vipUser"></span>
+          </div>
+          <button class="btn btn-vip-login" id="btnLogin" style="display:none;">
+            <span>登录</span>
+          </button>
+        </div>
+
         <!-- 字典上传入口（右上角） -->
         <button class="btn btn-dict-top" id="btnDictUpload">
           <input type="file" id="dictFileInput" accept=".txt,.lst,.dict,.wordlist,.gz,.zip" multiple hidden>
@@ -96,8 +110,8 @@
               <svg viewBox="0 0 80 80" width="80" height="80" xmlns="http://www.w3.org/2000/svg">
                 <defs>
                   <linearGradient id="shieldGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                    <stop offset="0%" stop-color="#06B6D4"/>
-                    <stop offset="100%" stop-color="#0E7490"/>
+                    <stop offset="0%" stop-color="#FBBF24"/>
+                    <stop offset="100%" stop-color="#D97706"/>
                   </linearGradient>
                   <linearGradient id="boltGrad" x1="0%" y1="0%" x2="0%" y2="100%">
                     <stop offset="0%" stop-color="#FCD34D"/>
@@ -106,10 +120,10 @@
                 </defs>
 
                 <!-- 盾牌外框 -->
-                <path d="M40 8L16 20v22c0 16 10 28 24 34 14-6 24-18 24-34V20L40 8z" fill="url(#shieldGrad)" stroke="#0891B2" stroke-width="2" stroke-linejoin="round"/>
+                <path d="M40 8L16 20v22c0 16 10 28 24 34 14-6 24-18 24-34V20L40 8z" fill="url(#shieldGrad)" stroke="#D97706" stroke-width="2" stroke-linejoin="round"/>
 
                 <!-- 盾牌内发光描边 -->
-                <path d="M40 12L20 22v20c0 14 9 25 20 30 11-5 20-16 20-30V22L40 12z" fill="none" stroke="#22D3EE" stroke-width="0.8" opacity="0.4"/>
+                <path d="M40 12L20 22v20c0 14 9 25 20 30 11-5 20-16 20-30V22L40 12z" fill="none" stroke="#FCD34D" stroke-width="0.8" opacity="0.4"/>
 
                 <!-- 中心闪电 -->
                 <path d="M44 18 L26 46 L36 46 L32 64 L54 34 L42 34 Z" fill="url(#boltGrad)" stroke="#D97706" stroke-width="1.5" stroke-linejoin="round"/>
@@ -265,6 +279,25 @@
   <!-- Toast -->
   <div class="toast" id="toast"></div>
 
+  <!-- AiPay 登录弹窗 -->
+  <div class="aipay-login-overlay" id="aipayLoginOverlay" style="display:none;">
+    <div class="aipay-login-modal">
+      <div class="aipay-login-header">
+        <h3>登录 AiPay 账号</h3>
+        <button class="aipay-login-close" id="aipayLoginClose">✕</button>
+      </div>
+      <iframe
+        id="aipayLoginIframe"
+        src=""
+        width="400"
+        height="520"
+        frameborder="0"
+        allowtransparency="true">
+      </iframe>
+    </div>
+  </div>
+
   <script src="app.js"></script>
+  <script src="aipay.js"></script>
 </body>
 </html>

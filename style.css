@@ -44,7 +44,7 @@
   --error: #F87171;
   --info: #60A5FA;
   --gpu-green: #22C55E;
-  --gpu-cyan: #06B6D4;
+  --gpu-cyan: #FBBF24; /* 金黄色 */
   --gpu-purple: #A855F7;
 
   /* 阴影 */
@@ -534,8 +534,8 @@ body {
   margin: 0;
   border-bottom: 1px solid var(--border);
   background:
-    radial-gradient(ellipse 60% 80% at 50% 40%, rgba(6, 182, 212, 0.04) 0%, transparent 70%),
-    radial-gradient(ellipse 80% 60% at 50% 60%, rgba(245, 158, 11, 0.02) 0%, transparent 60%);
+    radial-gradient(ellipse 60% 80% at 50% 40%, rgba(245, 158, 11, 0.06) 0%, transparent 70%),
+    radial-gradient(ellipse 80% 60% at 50% 60%, rgba(251, 191, 36, 0.03) 0%, transparent 60%);
   cursor: pointer;
   transition: all var(--duration-slow) var(--ease-out);
   overflow: hidden;
@@ -544,8 +544,8 @@ body {
 .upload-zone-hero:hover,
 .upload-zone-hero.drag-over {
   background:
-    radial-gradient(ellipse 60% 80% at 50% 40%, rgba(6, 182, 212, 0.08) 0%, transparent 70%),
-    radial-gradient(ellipse 80% 60% at 50% 60%, rgba(245, 158, 11, 0.04) 0%, transparent 60%);
+    radial-gradient(ellipse 60% 80% at 50% 40%, rgba(245, 158, 11, 0.12) 0%, transparent 70%),
+    radial-gradient(ellipse 80% 60% at 50% 60%, rgba(251, 191, 36, 0.06) 0%, transparent 60%);
 }
 
 /* 装饰圆环 */
@@ -560,19 +560,19 @@ body {
 
 .hero-ring-1 {
   width: 200px; height: 200px;
-  border-color: rgba(6, 182, 212, 0.15);
+  border-color: rgba(245, 158, 11, 0.15);
   animation: ringPulse 3s infinite ease-in-out;
 }
 
 .hero-ring-2 {
   width: 280px; height: 280px;
-  border-color: rgba(6, 182, 212, 0.08);
+  border-color: rgba(245, 158, 11, 0.08);
   animation: ringPulse 3s infinite ease-in-out 0.5s;
 }
 
 .hero-ring-3 {
   width: 360px; height: 360px;
-  border-color: rgba(245, 158, 11, 0.06);
+  border-color: rgba(251, 191, 36, 0.06);
   animation: ringPulse 3s infinite ease-in-out 1s;
 }
 
@@ -594,7 +594,7 @@ body {
 }
 
 .hero-icon {
-  color: var(--gpu-cyan);
+  color: var(--accent);
   opacity: 0.7;
   transition: all var(--duration-normal) var(--ease-out);
   position: relative;
@@ -605,7 +605,7 @@ body {
 .upload-zone-hero.drag-over .hero-icon {
   opacity: 1;
   transform: scale(1.05);
-  filter: drop-shadow(0 0 16px rgba(6, 182, 212, 0.4));
+  filter: drop-shadow(0 0 16px rgba(245, 158, 11, 0.4));
 }
 
 .hero-icon-pulse {
@@ -658,10 +658,10 @@ body {
   align-items: center;
   gap: 8px;
   padding: 12px 28px;
-  background: linear-gradient(135deg, rgba(6,182,212,0.25), rgba(6,182,212,0.1));
-  border: 1px solid rgba(6,182,212,0.35);
+  background: linear-gradient(135deg, rgba(245,158,11,0.25), rgba(245,158,11,0.1));
+  border: 1px solid rgba(245,158,11,0.35);
   border-radius: 12px;
-  color: var(--gpu-cyan);
+  color: var(--accent);
   font-family: var(--font-body);
   font-size: 0.9rem;
   font-weight: 600;
@@ -671,9 +671,9 @@ body {
 }
 
 .btn-hero:hover {
-  background: linear-gradient(135deg, rgba(6,182,212,0.35), rgba(6,182,212,0.18));
-  border-color: rgba(6,182,212,0.5);
-  box-shadow: 0 0 24px rgba(6,182,212,0.25);
+  background: linear-gradient(135deg, rgba(245,158,11,0.35), rgba(245,158,11,0.18));
+  border-color: rgba(245,158,11,0.5);
+  box-shadow: 0 0 24px rgba(245,158,11,0.25);
   transform: translateY(-2px);
 }
 
@@ -787,7 +787,7 @@ body {
 }
 
 .dict-shared {
-  border-left: 2px solid rgba(6, 182, 212, 0.3);
+  border-left: 2px solid rgba(245, 158, 11, 0.3);
 }
 
 .dict-item-meta {
@@ -916,7 +916,7 @@ body {
 }
 
 .status-pending { background: rgba(107,93,74,0.2); color: var(--text-muted); }
-.status-running { background: rgba(6,182,212,0.15); color: var(--gpu-cyan); }
+.status-running { background: rgba(245,158,11,0.15); color: var(--accent); }
 .status-cracked { background: rgba(52,211,153,0.15); color: var(--success); }
 .status-exhausted { background: rgba(248,113,113,0.15); color: var(--error); }
 
@@ -934,7 +934,7 @@ body {
 
 .task-progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--accent), var(--gpu-cyan));
+  background: linear-gradient(90deg, var(--accent), #FCD34D);
   border-radius: 2px;
   transition: width 0.3s var(--ease-out);
 }
@@ -981,6 +981,14 @@ body {
   font-size: 0.75rem;
   color: var(--success);
   word-break: break-all;
+}
+
+.task-blocked-hint {
+  margin-top: 6px;
+  font-size: 0.72rem;
+  color: #EF4444;
+  text-align: center;
+  font-weight: 500;
 }
 
 /* ==========================================
@@ -1066,17 +1074,17 @@ body {
 
 .perf-bar-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--accent), var(--orange-400));
+  background: linear-gradient(90deg, var(--accent), #FCD34D);
   border-radius: 3px;
   transition: width 0.5s var(--ease-out);
 }
 
 .perf-bar-mem {
-  background: linear-gradient(90deg, var(--gpu-cyan), #0EA5E9);
+  background: linear-gradient(90deg, #F59E0B, #FCD34D);
 }
 
 .perf-bar-hash {
-  background: linear-gradient(90deg, var(--gpu-purple), var(--gpu-cyan));
+  background: linear-gradient(90deg, var(--gpu-purple), #F59E0B);
 }
 
 .perf-val {
@@ -1203,4 +1211,133 @@ body {
   .panel-left, .panel-right { max-height: 300px; }
   .panel { border-right: none; border-bottom: 1px solid var(--border); }
   .panel-right { border-left: none; }
+}
+
+/* ==========================================
+   AiPay VIP 区域
+   ========================================== */
+.vip-area {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-vip {
+  padding: 6px 14px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: linear-gradient(135deg, #F59E0B, #D97706);
+  color: #1a1612;
+  border: none;
+  border-radius: 20px;
+  cursor: pointer;
+  transition: all var(--duration-fast);
+  white-space: nowrap;
+}
+
+.btn-vip:hover {
+  background: linear-gradient(135deg, #FBBF24, #F59E0B);
+  transform: translateY(-1px);
+  box-shadow: 0 3px 10px rgba(245, 158, 11, 0.4);
+}
+
+.btn-vip-login {
+  padding: 6px 14px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  cursor: pointer;
+  transition: all var(--duration-fast);
+  white-space: nowrap;
+}
+
+.btn-vip-login:hover {
+  border-color: var(--accent-orange);
+  color: var(--accent-orange);
+}
+
+.vip-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vip-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #22C55E;
+  background: rgba(34, 197, 94, 0.12);
+  padding: 3px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(34, 197, 94, 0.3);
+  white-space: nowrap;
+}
+
+.vip-user {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* AiPay 登录弹窗 */
+.aipay-login-overlay {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(4px);
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: fadeIn 0.2s ease-out;
+}
+
+.aipay-login-modal {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+}
+
+.aipay-login-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.aipay-login-header h3 {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--text-primary);
+}
+
+.aipay-login-close {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 1rem;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 4px;
+  transition: all var(--duration-fast);
+}
+
+.aipay-login-close:hover {
+  color: var(--text-primary);
+  background: var(--bg-card);
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
