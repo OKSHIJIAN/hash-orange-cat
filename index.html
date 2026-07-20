@@ -71,7 +71,12 @@
           </svg>
           CAP 握手包任务
         </h2>
-        <span class="panel-badge" id="taskCount">0 个任务</span>
+        <div class="panel-header-actions">
+          <button class="btn btn-accent btn-sm task-start-all-btn-header" id="btnStartAllHeader" style="display:none;">
+            ⚡ 开始全部
+          </button>
+          <span class="panel-badge" id="taskCount">0 个任务</span>
+        </div>
       </div>
 
       <div class="panel-body panel-body-center">
@@ -137,11 +142,17 @@
           </div>
         </div>
 
-        <!-- 任务列表 -->
-        <div class="task-list" id="taskList">
-          <div class="task-empty">
-            <span class="cat-icon">😺</span>
-            <p>上传握手包开始破解</p>
+        <!-- 浮在任务列表右上角的"开始全部"按钮 -->
+        <div class="task-list-wrapper">
+          <button class="btn-floating-start-all task-start-all-btn" id="btnStartAllFloating" style="display:none;">
+            ⚡ 开始全部
+          </button>
+          <!-- 任务列表 -->
+          <div class="task-list" id="taskList">
+            <div class="task-empty">
+              <span class="cat-icon">😺</span>
+              <p>上传握手包开始破解</p>
+            </div>
           </div>
         </div>
       </div>

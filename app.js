@@ -246,8 +246,10 @@
 
       try {
         Logger.info('正在下载字典: ' + dict.name + ' ...');
-        const resp = await fetch(dict.sharedUrl);
-        if (!resp.ok) throw new Error('下载失败');
+        // 中文文件名需要编码，但保留 / 不编码
+        const url = dict.sharedUrl.split('/').map(part => encodeURIComponent(part)).join('/');
+        const resp = await fetch(url);
+        if (!resp.ok) throw new Error('下载失败 (' + resp.status + ')');
         const text = await resp.text();
         const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0 && l.length < 128);
         dict.data = Array.from(new Set(lines));
@@ -913,15 +915,15 @@
               outputHash[outOffset + i] = state[i];
             }
 
-            var match = 1u;
+            var isMatch = 1u;
             for (var i = 0u; i < 8u; i++) {
               if (state[i] != targetHash[i]) {
-                match = 0u;
+                isMatch = 0u;
                 break;
               }
             }
 
-            if (match == 1u) {
+            if (isMatch == 1u) {
               atomicStore(&foundFlag, idx + 1u);
             }
 
@@ -1086,12 +1088,18 @@
           const foundBuffer = this.device.createBuffer({
             size: 4, // 1 u32
             usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+            mappedAtCreation: true,
           });
+          new Uint32Array(foundBuffer.getMappedRange())[0] = 0;
+          foundBuffer.unmap();
 
           const checkedBuffer = this.device.createBuffer({
             size: 4,
             usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+            mappedAtCreation: true,
           });
+          new Uint32Array(checkedBuffer.getMappedRange())[0] = 0;
+          checkedBuffer.unmap();
 
           // === 创建 Bind Group ===
           const bindGroup = this.device.createBindGroup({
@@ -1673,92 +1681,76 @@
           Logger.warn('任务已在运行中');
           return;
         }
-
-        // 检查是否有字典
         if (DictManager.dicts.length === 0) {
           showToast('请先上传字典文件', 'warn');
           return;
         }
 
-        // 获取字典并确保数据已加载
-        const dict = DictManager.dicts[0];
-        if (!dict.data || !Array.isArray(dict.data) || dict.data.length === 0) {
-          // 尝试延迟加载（共享字典）
-          if (dict.isShared && dict.sharedUrl) {
-            showToast('正在加载字典数据...', '');
-            const data = await DictManager.loadSharedDictData(dict);
-            if (!data || data.length === 0) {
-              showToast('字典加载失败', 'error');
-              Logger.error('字典加载失败: ' + dict.name);
-              return;
-            }
-          } else {
-            showToast('字典数据为空，请重新上传', 'error');
-            Logger.error('字典数据为空: ' + dict.name);
-            return;
+        // 确保所有预置字典已加载数据
+        for (const dict of DictManager.dicts) {
+          if (!dict.data && dict.isShared && dict.sharedUrl) {
+            showToast('正在加载字典: ' + dict.name + ' ...', '');
+            await DictManager.loadSharedDictData(dict);
           }
         }
 
-        Logger.gpu('🔓 开始破解: ' + task.capInfo.ssid + ' (字典: ' + dict.name + ', ' + DictManager.formatCount(dict.data.length) + ' 条)');
-
         task.status = 'running';
         task.startTime = Date.now();
-        task.dictId = dict.id;
-        task.dictName = dict.name;
-        task.totalWords = dict.data.length;
         task.checkedWords = 0;
         task.progress = 0;
         task.speed = 0;
 
-        this.render();
+        Logger.gpu('🔓 开始破解: ' + task.capInfo.ssid + ' (共 ' + DictManager.dicts.length + ' 个字典)');
       } catch (err) {
         Logger.error('启动任务失败: ' + err.message);
         console.error(err);
         return;
       }
 
-      // 分批用 GPU 计算
-      try {
-        const words = DictManager.dicts[0].data;
-        Logger.gpu('📦 字典数据长度: ' + (words ? words.length : 'undefined/null'));
-        const targetHash = task.capInfo.hash.toLowerCase();
+      const targetHash = task.capInfo.hash.toLowerCase();
+      const allDicts = DictManager.dicts.filter(d => d.data && d.data.length > 0);
+
+      // 遍历所有字典
+      for (let di = 0; di < allDicts.length; di++) {
+        const dict = allDicts[di];
+        task.dictId = dict.id;
+        task.dictName = dict.name;
+        task.totalWords = dict.data.length;
+        task.checkedWords = 0;
+        task.progress = 0;
+
+        Logger.gpu('📖 字典 ' + (di + 1) + '/' + allDicts.length + ': ' + dict.name + ' (' + DictManager.formatCount(dict.data.length) + ' 条)');
+        this.render();
+
+        const words = dict.data;
         const batchSize = 100000;
-        Logger.gpu('🔄 进入 for 循环, words.length=' + (words ? words.length : 0));
 
         for (let i = 0; i < words.length; i += batchSize) {
           const batch = words.slice(i, i + batchSize);
-
-          // 更新进度
           task.checkedWords = i + batch.length;
           task.progress = Math.min(100, Math.round((task.checkedWords / task.totalWords) * 100));
           task.speed = GPUEngine.stats.hashRate;
           this.render();
 
           const found = await GPUEngine.hashBatch(batch, targetHash);
-
           if (found) {
             task.status = 'cracked';
             task.result = found;
             task.progress = 100;
+            task.dictName = dict.name;
             this.render();
-            Logger.cracked('🎉 破解成功! ' + task.capInfo.ssid + ' 密码: ' + found);
+            Logger.cracked('🎉 破解成功! ' + task.capInfo.ssid + ' 密码: ' + found + ' (字典: ' + dict.name + ')');
             showToast('🎉 破解成功! 密码: ' + found, 'success');
             return;
           }
         }
-      } catch (err) {
-        Logger.error('破解过程出错: ' + err.message);
-        console.error('[TaskManager]', err);
-        task.status = 'exhausted';
-        this.render();
-        return;
       }
 
       // 所有字典用完
       task.status = 'exhausted';
       task.progress = 100;
       this.render();
-      Logger.warn('字典已耗尽，未找到匹配密码: ' + task.capInfo.ssid);
+      Logger.warn('所有字典已耗尽，未找到匹配密码: ' + task.capInfo.ssid);
       showToast('字典已耗尽，未找到密码', 'warn');
     },
 
@@ -1772,6 +1764,17 @@
       return s + 's';
     },
 
+    /** 依次启动所有等待中的任务 */
+    async startAllTasks() {
+      const pending = this.tasks.filter(t => t.status === 'pending');
+      if (pending.length === 0) return;
+
+      Logger.info('⚡ 开始批量破解 ' + pending.length + ' 个任务...');
+      for (const task of pending) {
+        await this.startTask(task.id);
+      }
+    },
+
     render() {
       dom.taskCount.textContent = this.tasks.length + ' 个任务';
 
@@ -1781,10 +1784,28 @@
             <span class="cat-icon">😺</span>
             <p>上传 CAP 文件开始破解</p>
           </div>`;
+        // 隐藏浮动"开始全部"按钮
+        const floatBtn = document.getElementById('btnStartAllFloating');
+        if (floatBtn) floatBtn.style.display = 'none';
         return;
       }
 
-      dom.taskList.innerHTML = this.tasks.map(t => {
+      // "开始全部"按钮：浮在 panel-body 右上角
+      const pendingTasks = this.tasks.filter(t => t.status === 'pending');
+      const runningTasks = this.tasks.filter(t => t.status === 'running');
+      const showStartAll = pendingTasks.length > 1 && runningTasks.length === 0;
+      const floatBtn = document.getElementById('btnStartAllFloating');
+      if (floatBtn) {
+        if (showStartAll) {
+          floatBtn.style.display = '';
+          floatBtn.textContent = '⚡ 开始全部（' + pendingTasks.length + '）';
+        } else {
+          floatBtn.style.display = 'none';
+        }
+      }
+
+      let html = '';
+      html += this.tasks.map(t => {
         const statusClass = 'status-' + t.status;
         const statusText = {
           pending: '等待中',
@@ -1832,6 +1853,8 @@
         `;
       }).join('');
 
+      dom.taskList.innerHTML = html;
+
       // 事件已通过事件委托绑定到 dom.taskList，无需逐个绑定
     },
   };
@@ -1857,8 +1880,24 @@
     dom.capFileInput.value = '';
   });
 
+  // "开始全部"按钮
+  const btnStartAllFloating = document.getElementById('btnStartAllFloating');
+  if (btnStartAllFloating) {
+    btnStartAllFloating.addEventListener('click', (e) => {
+      e.stopPropagation();
+      TaskManager.startAllTasks();
+    });
+  }
+
   // 任务列表 - 使用事件委托（避免每次 render 重新绑定）
   dom.taskList.addEventListener('click', (e) => {
+    const startAllBtn = e.target.closest('.task-start-all-btn');
+    if (startAllBtn) {
+      e.stopPropagation();
+      console.log('[TaskManager] 点击开始全部按钮');
+      TaskManager.startAllTasks();
+      return;
+    }
     const startBtn = e.target.closest('.task-start-btn');
     if (startBtn) {
       e.stopPropagation();

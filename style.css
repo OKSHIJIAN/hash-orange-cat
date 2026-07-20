@@ -61,10 +61,11 @@
   --radius-lg: 16px;
   --radius-xl: 24px;
 
-  /* 字体 */
-  --font-display: 'Fredoka', 'Noto Sans SC', sans-serif;
-  --font-body: 'Noto Sans SC', sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
+  /* 字体 - 跨平台中英文非衬线，优先无衬线黑体 */
+  --font-cjk: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', '微软雅黑', 'Source Han Sans SC', 'Noto Sans SC', 'Noto Sans CJK SC', 'WenQuanYi Micro Hei', 'Heiti SC', sans-serif;
+  --font-display: 'Fredoka', var(--font-cjk);
+  --font-body: var(--font-cjk);
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', 'Consolas', 'Menlo', 'Microsoft YaHei', '微软雅黑', monospace;
 
   /* 过渡 */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -288,7 +289,7 @@ body {
 }
 
 .panel-header-sm {
-  padding: 10px 14px;
+  padding: 14px 18px;
 }
 
 .panel-title {
@@ -314,6 +315,49 @@ body {
   padding: 3px 10px;
   border-radius: 20px;
   border: 1px solid var(--border);
+}
+
+/* panel-header 内的右侧操作区 */
+.panel-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.task-list-wrapper {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.btn-floating-start-all {
+  position: absolute;
+  top: 10px;
+  right: 16px;
+  z-index: 10;
+  padding: 6px 16px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: linear-gradient(135deg, #F59E0B, #D97706);
+  color: #1a1612;
+  border: none;
+  border-radius: 20px;
+  cursor: pointer;
+  transition: all var(--duration-fast);
+  box-shadow: 0 2px 8px rgba(245, 158, 11, 0.3);
+}
+
+/* 任务列表顶部留空，避免被浮动的"开始全部"按钮遮挡 */
+.task-list-wrapper .task-list {
+  padding-top: 40px;
+}
+
+.btn-floating-start-all:hover {
+  background: linear-gradient(135deg, #FBBF24, #F59E0B);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(245, 158, 11, 0.5);
 }
 
 .panel-body {
@@ -476,6 +520,7 @@ body {
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+  position: relative;
 }
 
 .upload-zone-hero {
@@ -793,7 +838,41 @@ body {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 14px;
+  margin: 0 8px 12px 8px;
   transition: all var(--duration-fast);
+}
+
+.task-list > .task-card:first-child {
+  margin-top: 12px;
+}
+
+.task-list > .task-card:last-child {
+  margin-bottom: 12px;
+}
+
+/* "开始全部" 按钮栏 */
+.task-start-all-bar {
+  margin-bottom: 12px;
+  text-align: center;
+}
+
+.task-start-all-bar .btn {
+  padding: 10px 28px;
+  font-size: 0.9rem;
+  letter-spacing: 0.5px;
+  background: linear-gradient(135deg, #F59E0B, #D97706);
+  color: #1a1612;
+  font-weight: 700;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all var(--duration-fast);
+}
+
+.task-start-all-bar .btn:hover {
+  background: linear-gradient(135deg, #FBBF24, #F59E0B);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(245, 158, 11, 0.4);
 }
 
 .task-card:hover {
