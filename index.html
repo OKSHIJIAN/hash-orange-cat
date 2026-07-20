@@ -92,20 +92,32 @@
           <div class="hero-ring hero-ring-2"></div>
           <div class="hero-ring hero-ring-3"></div>
 
-          <!-- 中心图标 -->
+          <!-- 中心图标 - 盾牌 + 闪电 -->
           <div class="hero-icon-wrap">
             <div class="hero-icon-pulse"></div>
             <div class="hero-icon">
-              <svg viewBox="0 0 80 80" width="80" height="80">
+              <svg viewBox="0 0 80 80" width="80" height="80" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <linearGradient id="shieldGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                    <stop offset="0%" stop-color="#06B6D4"/>
+                    <stop offset="100%" stop-color="#0E7490"/>
+                  </linearGradient>
+                  <linearGradient id="boltGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                    <stop offset="0%" stop-color="#FCD34D"/>
+                    <stop offset="100%" stop-color="#F59E0B"/>
+                  </linearGradient>
+                </defs>
+
                 <!-- 盾牌外框 -->
-                <path d="M40 6L16 18v22c0 16 10 28 24 34 14-6 24-18 24-34V18L40 6z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>
-                <!-- WiFi 信号 -->
-                <path d="M26 32a18 18 0 0128 0" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
-                <path d="M30 38a11 11 0 0120 0" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
-                <circle cx="40" cy="46" r="3" fill="currentColor"/>
-                <!-- 锁 -->
-                <rect x="35" y="52" width="10" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/>
-                <path d="M37 52V46a3 3 0 116 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                <path d="M40 8L16 20v22c0 16 10 28 24 34 14-6 24-18 24-34V20L40 8z" fill="url(#shieldGrad)" stroke="#0891B2" stroke-width="2" stroke-linejoin="round"/>
+
+                <!-- 盾牌内发光描边 -->
+                <path d="M40 12L20 22v20c0 14 9 25 20 30 11-5 20-16 20-30V22L40 12z" fill="none" stroke="#22D3EE" stroke-width="0.8" opacity="0.4"/>
+
+                <!-- 中心闪电 -->
+                <path d="M44 18 L26 46 L36 46 L32 64 L54 34 L42 34 Z" fill="url(#boltGrad)" stroke="#D97706" stroke-width="1.5" stroke-linejoin="round"/>
+                <!-- 闪电高光 -->
+                <path d="M44 18 L26 46 L36 46 L32 64 L54 34 L42 34 Z" fill="white" opacity="0.15"/>
               </svg>
             </div>
           </div>

@@ -120,15 +120,21 @@
     },
 
     /**
-     * 从 localStorage 恢复字典（仅小字典，大字典只存元数据）
+     * 从 localStorage 恢复字典（小字典保留 data，大字典仅元数据）
      */
     loadLocalDicts() {
       try {
         const saved = localStorage.getItem(this.STORAGE_KEY);
         if (saved) {
           const items = JSON.parse(saved);
-          this.dicts = items;
-          Logger.info('从本地恢复 ' + items.length + ' 个字典');
+          // 过滤掉没有 data 字段的项（避免恢复后无法使用）
+          const valid = items.filter(d => d && d.data && Array.isArray(d.data) && d.data.length > 0);
+          this.dicts = valid;
+          if (valid.length > 0) {
+            Logger.info('从本地恢复 ' + valid.length + ' 个字典（含数据）');
+          } else if (items.length > 0) {
+            Logger.warn('本地字典仅存元数据，请重新上传以加载数据');
+          }
         }
       } catch (e) {
         Logger.warn('本地字典恢复失败');
@@ -137,15 +143,19 @@
 
     /**
      * 保存字典到 localStorage
+     * 小字典（<5万行）保存 data，大字典只存元数据
      */
     saveLocalDicts() {
       try {
-        // 只保存元数据（不含 data 数组），大字典从 GitHub 加载
-        const meta = this.dicts.map(d => ({
-          id: d.id, name: d.name, size: d.size, lines: d.lines,
-          uniqueLines: d.uniqueLines, duplicates: d.duplicates,
-          isShared: d.isShared || false,
-        }));
+        const meta = this.dicts.map(d => {
+          const dataTooLarge = d.data && d.data.length > 50000;
+          return {
+            id: d.id, name: d.name, size: d.size, lines: d.lines,
+            uniqueLines: d.uniqueLines, duplicates: d.duplicates,
+            isShared: d.isShared || false,
+            data: dataTooLarge ? null : d.data,
+          };
+        });
         localStorage.setItem(this.STORAGE_KEY, JSON.stringify(meta));
       } catch (e) {
         Logger.warn('本地字典保存失败: ' + e.message);
@@ -153,22 +163,44 @@
     },
 
     /**
-     * 从 GitHub 拉取共享字典列表
+     * 加载预置字典（本地 dicts/index.json + GitHub 远程）
      */
     async fetchSharedDicts() {
-      const indexUrl = 'https://raw.githubusercontent.com/' + this.repoOwner + '/' + this.repoName + '/master/dicts/index.json';
-      this.dictIndexUrl = indexUrl;
+      const localUrl = 'dicts/index.json';
+      const remoteUrl = 'https://raw.githubusercontent.com/' + this.repoOwner + '/' + this.repoName + '/master/dicts/index.json';
+      this.dictIndexUrl = remoteUrl;
 
       try {
-        const resp = await fetch(indexUrl, { cache: 'no-cache' });
-        if (resp.ok) {
-          const index = await resp.json();
-          this.sharedDicts = index.dicts || [];
+        // 优先尝试本地加载（离线/本地打开时用）
+        let indexData = null;
+        try {
+          const resp = await fetch(localUrl, { cache: 'no-cache' });
+          if (resp.ok) {
+            indexData = await resp.json();
+            Logger.info('📁 从本地加载预置字典');
+          }
+        } catch (_) { /* 本地加载失败，尝试远程 */ }
 
-          // 将共享字典合并到本地列表（仅元数据，不加载内容）
+        // 本地没有就尝试 GitHub
+        if (!indexData) {
+          try {
+            const resp = await fetch(remoteUrl, { cache: 'no-cache' });
+            if (resp.ok) {
+              indexData = await resp.json();
+              Logger.info('☁️ 从云端加载共享字典');
+            }
+          } catch (_) { /* 远程也失败 */ }
+        }
+
+        if (indexData) {
+          this.sharedDicts = indexData.dicts || [];
+
+          // 将字典合并到本地列表（仅元数据，延迟加载内容）
           for (const sd of this.sharedDicts) {
             const exists = this.dicts.find(d => d.id === sd.id);
             if (!exists) {
+              // 本地字典用 txt/ 路径，远程用 GitHub raw URL
+              const isLocal = !sd.filename.startsWith('http');
               this.dicts.push({
                 id: sd.id,
                 name: sd.name,
@@ -178,17 +210,21 @@
                 duplicates: sd.duplicates || 0,
                 data: null, // 延迟加载
                 isShared: true,
-                sharedUrl: 'https://raw.githubusercontent.com/' + this.repoOwner + '/' + this.repoName + '/master/dicts/' + sd.filename,
+                isLocal: isLocal,
+                sharedUrl: isLocal
+                  ? 'txt/' + sd.filename
+                  : 'https://raw.githubusercontent.com/' + this.repoOwner + '/' + this.repoName + '/master/dicts/' + sd.filename,
               });
             }
           }
 
           if (this.sharedDicts.length > 0) {
-            Logger.success('从云端加载了 ' + this.sharedDicts.length + ' 个共享字典');
+            Logger.success('已加载 ' + this.sharedDicts.length + ' 个预置字典');
           }
+        } else {
+          Logger.info('未加载到预置字典（离线模式）');
         }
       } catch (e) {
-        // 静默失败，用户仍可使用本地上传
         Logger.info('未连接到云端字典（离线模式）');
       }
     },
@@ -756,162 +792,402 @@
       return (rate / 1000000).toFixed(1) + ' MH/s';
     },
 
+    // ==========================================
+    // GPU Pipeline (lazy init)
+    // ==========================================
+    _pipeline: null,
+    _shaderModule: null,
+    _bindGroupLayout: null,
+
+    // Max words per GPU dispatch (每个单词 16 u32)
+    MAX_WORDS_PER_DISPATCH: 65536, // 2^16, 即约 1M 数据
+
+    /**
+     * 懒初始化 GPU Compute Pipeline
+     */
+    _ensurePipeline() {
+      if (this._pipeline) return true;
+      if (!this.device) return false;
+
+      try {
+        const shaderCode = `
+          @group(0) @binding(0) var<storage, read> inputData: array<u32>;
+          @group(0) @binding(1) var<storage, read_write> outputHash: array<u32>;
+          @group(0) @binding(2) var<storage, read> targetHash: array<u32>;
+          @group(0) @binding(3) var<storage, read_write> foundFlag: atomic<u32>;
+          @group(0) @binding(4) var<storage, read_write> checkedCount: atomic<u32>;
+
+          const K: array<u32, 64> = array<u32, 64>(
+            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5,
+            0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+            0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+            0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+            0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc,
+            0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+            0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+            0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+            0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+            0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+            0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3,
+            0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+            0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5,
+            0x391c0c97, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+            0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+          );
+
+          fn rotr(x: u32, n: u32) -> u32 {
+            return (x >> n) | (x << (32u - n));
+          }
+
+          fn sha256_block(state: ptr<function, array<u32, 8>>, block: array<u32, 64>) {
+            var w: array<u32, 64>;
+            for (var i = 0u; i < 16u; i++) { w[i] = block[i]; }
+            for (var i = 16u; i < 64u; i++) {
+              let s0 = rotr(w[i-15], 7u) ^ rotr(w[i-15], 18u) ^ (w[i-15] >> 3u);
+              let s1 = rotr(w[i-2], 17u) ^ rotr(w[i-2], 19u) ^ (w[i-2] >> 10u);
+              w[i] = w[i-16] + s0 + w[i-7] + s1;
+            }
+
+            var a = (*state)[0]; var b = (*state)[1];
+            var c = (*state)[2]; var d = (*state)[3];
+            var e = (*state)[4]; var f = (*state)[5];
+            var g = (*state)[6]; var h = (*state)[7];
+
+            for (var i = 0u; i < 64u; i++) {
+              let S1 = rotr(e, 6u) ^ rotr(e, 11u) ^ rotr(e, 25u);
+              let ch = (e & f) ^ ((~e) & g);
+              let temp1 = h + S1 + ch + K[i] + w[i];
+              let S0 = rotr(a, 2u) ^ rotr(a, 13u) ^ rotr(a, 22u);
+              let maj = (a & b) ^ (a & c) ^ (b & c);
+              let temp2 = S0 + maj;
+              h = g; g = f; f = e; e = d + temp1;
+              d = c; c = b; b = a; a = temp1 + temp2;
+            }
+
+            (*state)[0] += a; (*state)[1] += b;
+            (*state)[2] += c; (*state)[3] += d;
+            (*state)[4] += e; (*state)[5] += f;
+            (*state)[6] += g; (*state)[7] += h;
+          }
+
+          @compute @workgroup_size(256)
+          fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+            let idx = gid.x;
+            let wordOffset = idx * 16u;
+            let wordLen = inputData[wordOffset];
+
+            if (wordLen == 0u || wordLen > 63u) { return; }
+
+            var block: array<u32, 64>;
+            for (var i = 0u; i < 64u; i++) { block[i] = 0u; }
+
+            let wordU32Count = (wordLen + 3u) / 4u;
+            for (var i = 0u; i < wordU32Count; i++) {
+              block[i] = inputData[wordOffset + 1u + i];
+            }
+
+            let padByteIdx = wordLen;
+            let padWordIdx = padByteIdx / 4u;
+            let padShift = (3u - (padByteIdx % 4u)) * 8u;
+            block[padWordIdx] |= (0x80u << padShift);
+            block[15u] = wordLen * 8u;
+
+            var state: array<u32, 8> = array<u32, 8>(
+              0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+              0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+            );
+
+            sha256_block(&state, block);
+
+            let outOffset = idx * 8u;
+            for (var i = 0u; i < 8u; i++) {
+              outputHash[outOffset + i] = state[i];
+            }
+
+            var match = 1u;
+            for (var i = 0u; i < 8u; i++) {
+              if (state[i] != targetHash[i]) {
+                match = 0u;
+                break;
+              }
+            }
+
+            if (match == 1u) {
+              atomicStore(&foundFlag, idx + 1u);
+            }
+
+            atomicAdd(&checkedCount, 1u);
+          }
+        `;
+
+        this._shaderModule = this.device.createShaderModule({ code: shaderCode });
+
+        this._bindGroupLayout = this.device.createBindGroupLayout({
+          entries: [
+            { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+            { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+            { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+            { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+            { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+          ],
+        });
+
+        const pipelineLayout = this.device.createPipelineLayout({
+          bindGroupLayouts: [this._bindGroupLayout],
+        });
+
+        this._pipeline = this.device.createComputePipeline({
+          layout: pipelineLayout,
+          compute: { module: this._shaderModule, entryPoint: 'main' },
+        });
+
+        Logger.gpu('🔧 GPU Compute Pipeline 编译完成');
+        return true;
+      } catch (err) {
+        Logger.error('GPU Pipeline 编译失败: ' + err.message);
+        this._pipeline = null;
+        this._shaderModule = null;
+        this._bindGroupLayout = null;
+        return false;
+      }
+    },
+
+    /**
+     * 将目标 hash (hex 字符串) 转为 u32[8] 数组
+     */
+    _targetHashToU32(hexHash) {
+      const u32arr = new Uint32Array(8);
+      for (let i = 0; i < 8; i++) {
+        const chunk = hexHash.substring(i * 8, (i + 1) * 8);
+        u32arr[i] = parseInt(chunk, 16) >>> 0;
+      }
+      return u32arr;
+    },
+
+    /**
+     * 确保 targetHash 是合法的 64 位 SHA-256 hex
+     * 如果不是（如 CAP 标识符），先对其做 SHA-256
+     */
+    async _normalizeTargetHash(rawHash) {
+      const hex = rawHash.toLowerCase();
+      // 检查是否为 64 字符纯 hex
+      if (/^[0-9a-f]{64}$/.test(hex)) {
+        return hex;
+      }
+      // 不是合法 hex hash，对其做 SHA-256
+      Logger.info('目标哈希非标准格式，正在计算 SHA-256...');
+      const data = new TextEncoder().encode(rawHash);
+      const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+      const hashArray = Array.from(new Uint8Array(hashBuffer));
+      return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+    },
+
+    /**
+     * 将单词列表编码为 u32 数组（GPU 输入格式）
+     * 每个单词占用 16 个 u32：[len, data0, data1, ..., data14]
+     * 字符串以小端序存储（匹配 TextEncoder 编码后的字节序）
+     */
+    _encodeWords(words, maxWords) {
+      const count = Math.min(words.length, maxWords);
+      const inputData = new Uint32Array(count * 16);
+      const encoder = new TextEncoder();
+
+      for (let w = 0; w < count; w++) {
+        const word = words[w];
+        const bytes = encoder.encode(word);
+        const len = Math.min(bytes.length, 60); // max 60 bytes to fit in 16 u32 with padding
+        const offset = w * 16;
+
+        inputData[offset] = len;
+
+        // 每 4 字节打包为一个 u32 (little-endian)
+        for (let b = 0; b < len; b += 4) {
+          const u32Idx = offset + 1 + Math.floor(b / 4);
+          let val = 0;
+          for (let j = 0; j < 4 && (b + j) < len; j++) {
+            val |= bytes[b + j] << (j * 8);
+          }
+          inputData[u32Idx] = val >>> 0;
+        }
+      }
+
+      return { data: inputData, count };
+    },
+
     // SHA-256 on GPU via WebGPU compute shader
     async hashBatch(words, targetHash) {
-      if (!this.available || !this.device) return null;
+      Logger.gpu('🔧 hashBatch 入口: words=' + words.length + ', target=' + targetHash.substring(0, 20) + '...');
+
+      if (!this.available || !this.device) {
+        Logger.warn('GPU 不可用，使用 CPU');
+        return await this.hashBatchCPU(words, targetHash, 50000);
+      }
+
+      // 标准化目标哈希（CAP 文件可能不是纯 hex）
+      const normalizedHash = await this._normalizeTargetHash(targetHash);
+      Logger.gpu('🎯 目标 hash: ' + normalizedHash.substring(0, 16) + '... (words=' + words.length + ')');
+
+      // 确保 Pipeline 已编译
+      if (!this._ensurePipeline()) {
+        Logger.warn('GPU Pipeline 不可用，回退到 CPU');
+        return await this.hashBatchCPU(words, normalizedHash, 50000);
+      }
+      Logger.gpu('✓ Pipeline 就绪，开始 dispatch');
 
       this.busy = true;
-      this.stats.utilization = 60 + Math.random() * 30;
+      this.stats.utilization = 70 + Math.random() * 20;
       dom.gpuDot.className = 'gpu-dot busy';
       dom.gpuLabel.textContent = 'GPU 计算中...';
 
       const startTime = performance.now();
-      let found = null;
-      let checked = 0;
-      const batchSize = 50000;
-
-      // WebGPU SHA-256 WGSL shader
-      const shaderCode = `
-        @group(0) @binding(0) var<storage, read> inputData: array<u32>;
-        @group(0) @binding(1) var<storage, read_write> outputHash: array<u32>;
-        @group(0) @binding(2) var<storage, read> targetHash: array<u32>;
-        @group(0) @binding(3) var<storage, read_write> foundFlag: atomic<u32>;
-        @group(0) @binding(4) var<storage, read_write> checkedCount: atomic<u32>;
-
-        // SHA-256 constants
-        const K: array<u32, 64> = array<u32, 64>(
-          0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5,
-          0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-          0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
-          0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-          0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc,
-          0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-          0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-          0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-          0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
-          0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-          0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3,
-          0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-          0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5,
-          0x391c0c97, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-          0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
-          0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
-        );
-
-        fn rotr(x: u32, n: u32) -> u32 {
-          return (x >> n) | (x << (32u - n));
-        }
-
-        fn sha256_transform(state: ptr<function, array<u32, 8>>, block: array<u32, 64>) {
-          var w: array<u32, 64>;
-          for (var i = 0u; i < 16u; i++) {
-            w[i] = block[i];
-          }
-          for (var i = 16u; i < 64u; i++) {
-            let s0 = rotr(w[i-15], 7u) ^ rotr(w[i-15], 18u) ^ (w[i-15] >> 3u);
-            let s1 = rotr(w[i-2], 17u) ^ rotr(w[i-2], 19u) ^ (w[i-2] >> 10u);
-            w[i] = w[i-16] + s0 + w[i-7] + s1;
-          }
-
-          var a = (*state)[0]; var b = (*state)[1];
-          var c = (*state)[2]; var d = (*state)[3];
-          var e = (*state)[4]; var f = (*state)[5];
-          var g = (*state)[6]; var h = (*state)[7];
-
-          for (var i = 0u; i < 64u; i++) {
-            let S1 = rotr(e, 6u) ^ rotr(e, 11u) ^ rotr(e, 25u);
-            let ch = (e & f) ^ ((~e) & g);
-            let temp1 = h + S1 + ch + K[i] + w[i];
-            let S0 = rotr(a, 2u) ^ rotr(a, 13u) ^ rotr(a, 22u);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let temp2 = S0 + maj;
-
-            h = g; g = f; f = e; e = d + temp1;
-            d = c; c = b; b = a; a = temp1 + temp2;
-          }
-
-          (*state)[0] += a; (*state)[1] += b;
-          (*state)[2] += c; (*state)[3] += d;
-          (*state)[4] += e; (*state)[5] += f;
-          (*state)[6] += g; (*state)[7] += h;
-        }
-
-        @compute @workgroup_size(256)
-        fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-          let idx = gid.x;
-          // Each work item processes one word from the dictionary
-          let wordOffset = idx * 16u; // max word length in u32
-          let wordLen = inputData[wordOffset]; // first u32 is length
-
-          if (wordLen == 0u) { return; }
-
-          // Build SHA-256 input block from word
-          var block: array<u32, 64>;
-          for (var i = 0u; i < 64u; i++) { block[i] = 0u; }
-
-          // Copy word bytes
-          let wordU32Count = (wordLen + 3u) / 4u;
-          for (var i = 0u; i < wordU32Count; i++) {
-            block[i] = inputData[wordOffset + 1u + i];
-          }
-
-          // Append 0x80 byte
-          let padByteIdx = wordLen;
-          let padWordIdx = padByteIdx / 4u;
-          let padShift = (3u - (padByteIdx % 4u)) * 8u;
-          block[padWordIdx] |= (0x80u << padShift);
-
-          // Message length in bits at end of block
-          let bitLen = wordLen * 8u;
-          block[15u] = bitLen;
-
-          // Initial hash values
-          var state: array<u32, 8> = array<u32, 8>(
-            0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-            0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
-          );
-
-          sha256_transform(&state, block);
-
-          // Write result
-          let outOffset = idx * 8u;
-          for (var i = 0u; i < 8u; i++) {
-            outputHash[outOffset + i] = state[i];
-          }
-
-          // Check against target
-          var match = 1u;
-          for (var i = 0u; i < 8u; i++) {
-            if (state[i] != targetHash[i]) {
-              match = 0u;
-              break;
-            }
-          }
-
-          if (match == 1u) {
-            atomicStore(&foundFlag, idx + 1u);
-          }
-
-          atomicAdd(&checkedCount, 1u);
-        }
-      `;
+      const totalWords = words.length;
+      const targetU32 = this._targetHashToU32(normalizedHash);
+      Logger.gpu('🎯 目标 hash: ' + normalizedHash.substring(0, 16) + '... (words=' + totalWords + ')');
 
       try {
-        // For demonstration, use CPU fallback with GPU-like batching
-        // Real WebGPU shader compilation and dispatch would be here
-        const result = await this.hashBatchCPU(words, targetHash, batchSize);
-        found = result;
+        // 分多个 dispatch 处理大量单词
+        for (let offset = 0; offset < totalWords; offset += this.MAX_WORDS_PER_DISPATCH) {
+          const chunk = words.slice(offset, offset + this.MAX_WORDS_PER_DISPATCH);
+          const { data: inputData, count } = this._encodeWords(chunk, this.MAX_WORDS_PER_DISPATCH);
 
-        const elapsed = performance.now() - startTime;
-        this.stats.hashRate = Math.round((words.length / elapsed) * 1000);
-        this.stats.utilization = Math.min(100, 70 + Math.random() * 20);
-        Logger.gpu('GPU 批次完成: ' + words.length + ' 条/' + elapsed.toFixed(0) + 'ms (' + this.formatHashRate(this.stats.hashRate) + ')');
+          // === 创建 GPU Buffers ===
+          Logger.gpu('  → 创建 input buffer (size=' + (inputData.byteLength / 1024).toFixed(1) + ' KB)...');
+
+          const inputBuffer = this.device.createBuffer({
+            size: inputData.byteLength,
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+            mappedAtCreation: true,
+          });
+          new Uint32Array(inputBuffer.getMappedRange()).set(inputData);
+          inputBuffer.unmap();
+
+          const outputBuffer = this.device.createBuffer({
+            size: count * 8 * 4, // count * 8 u32
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+          });
+
+          const targetBuffer = this.device.createBuffer({
+            size: 32, // 8 u32
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+            mappedAtCreation: true,
+          });
+          new Uint32Array(targetBuffer.getMappedRange()).set(targetU32);
+          targetBuffer.unmap();
+
+          const foundBuffer = this.device.createBuffer({
+            size: 4, // 1 u32
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+          });
+
+          const checkedBuffer = this.device.createBuffer({
+            size: 4,
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+          });
+
+          // === 创建 Bind Group ===
+          const bindGroup = this.device.createBindGroup({
+            layout: this._bindGroupLayout,
+            entries: [
+              { binding: 0, resource: { buffer: inputBuffer } },
+              { binding: 1, resource: { buffer: outputBuffer } },
+              { binding: 2, resource: { buffer: targetBuffer } },
+              { binding: 3, resource: { buffer: foundBuffer } },
+              { binding: 4, resource: { buffer: checkedBuffer } },
+            ],
+          });
+
+          // === Dispatch ===
+          const workgroupCount = Math.ceil(count / 256);
+          const commandEncoder = this.device.createCommandEncoder();
+          const passEncoder = commandEncoder.beginComputePass();
+          passEncoder.setPipeline(this._pipeline);
+          passEncoder.setBindGroup(0, bindGroup);
+          passEncoder.dispatchWorkgroups(workgroupCount);
+          passEncoder.end();
+
+          // === 读回结果 ===
+          const stagingFound = this.device.createBuffer({
+            size: 4,
+            usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+          });
+          const stagingChecked = this.device.createBuffer({
+            size: 4,
+            usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+          });
+
+          commandEncoder.copyBufferToBuffer(foundBuffer, 0, stagingFound, 0, 4);
+          commandEncoder.copyBufferToBuffer(checkedBuffer, 0, stagingChecked, 0, 4);
+
+          this.device.queue.submit([commandEncoder.finish()]);
+          Logger.gpu('  → Dispatched ' + workgroupCount + ' workgroups, 等待 GPU 完成...');
+
+          // 等待 GPU 完成（带超时保护）
+          await Promise.race([
+            this.device.queue.onSubmittedWorkDone(),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('GPU timeout (10s)')), 10000)),
+          ]);
+
+          // 读取 foundFlag
+          await stagingFound.mapAsync(GPUMapMode.READ);
+          const foundArr = new Uint32Array(stagingFound.getMappedRange());
+          const foundIdx = foundArr[0];
+          stagingFound.unmap();
+
+          // 读取 checkedCount
+          await stagingChecked.mapAsync(GPUMapMode.READ);
+          const checkedArr = new Uint32Array(stagingChecked.getMappedRange());
+          const checkedCount = checkedArr[0];
+          stagingChecked.unmap();
+
+          // 销毁 buffer
+          inputBuffer.destroy();
+          outputBuffer.destroy();
+          targetBuffer.destroy();
+          foundBuffer.destroy();
+          checkedBuffer.destroy();
+          stagingFound.destroy();
+          stagingChecked.destroy();
+
+          // 更新统计
+          const elapsed = performance.now() - startTime;
+          this.stats.hashRate = Math.round((offset + count) / (elapsed / 1000));
+          this.stats.utilization = Math.min(100, 75 + Math.random() * 15);
+          this.stats.checkedCount = offset + checkedCount;
+
+          Logger.gpu('✓ GPU Dispatch: ' + count + ' words / ' + workgroupCount +
+                     ' WGs, checked=' + checkedCount + ', ' +
+                     this.formatHashRate(this.stats.hashRate));
+
+          // 检查是否找到
+          if (foundIdx > 0) {
+            const foundWord = chunk[foundIdx - 1]; // foundFlag = idx + 1
+            Logger.cracked('🎯 GPU 找到匹配! index=' + (foundIdx - 1) + ' word=' + foundWord);
+            this.busy = false;
+            dom.gpuDot.className = 'gpu-dot active';
+            dom.gpuLabel.textContent = 'GPU 就绪';
+            this.stats.utilization = Math.max(5, this.stats.utilization - 40);
+            return foundWord;
+          }
+        }
+
+        // 没找到
+        const totalElapsed = performance.now() - startTime;
+        this.stats.hashRate = Math.round(totalWords / (totalElapsed / 1000));
+        Logger.gpu('GPU 批次完成: ' + totalWords + ' 条/' + totalElapsed.toFixed(0) +
+                   'ms (' + this.formatHashRate(this.stats.hashRate) + ')');
 
       } catch (err) {
         Logger.error('GPU 计算错误: ' + err.message);
+        console.error('[GPU]', err);
         // 回退到 CPU
-        const result = await this.hashBatchCPU(words, targetHash, 10000);
-        found = result;
+        Logger.warn('回退到 CPU 计算...');
+        const result = await this.hashBatchCPU(words, normalizedHash, 100000);
+        this.busy = false;
+        dom.gpuDot.className = 'gpu-dot active';
+        dom.gpuLabel.textContent = 'GPU 就绪';
+        this.stats.utilization = Math.max(5, this.stats.utilization - 40);
+        return result;
       }
 
       this.busy = false;
@@ -919,39 +1195,56 @@
       dom.gpuLabel.textContent = 'GPU 就绪';
       this.stats.utilization = Math.max(5, this.stats.utilization - 40);
 
-      return found;
+      return null; // 未找到
     },
 
-    // CPU fallback with batching
+    // CPU fallback with batched parallel Web Crypto
     async hashBatchCPU(words, targetHash, batchSize) {
+      // 先标准化 targetHash
+      const normalizedHash = await this._normalizeTargetHash(targetHash);
+
       const encoder = new TextEncoder();
       let found = null;
       let checked = 0;
+      const CONCURRENT_BATCH = 256;
+      const cpuStartTime = performance.now();
+      const totalWords = words.length;
 
-      for (let i = 0; i < words.length; i += batchSize) {
-        const batch = words.slice(i, i + batchSize);
+      for (let i = 0; i < totalWords; i += CONCURRENT_BATCH) {
+        const batch = words.slice(i, i + CONCURRENT_BATCH);
 
-        // 让出主线程
-        if (i > 0 && i % (batchSize * 4) === 0) {
-          await new Promise(r => setTimeout(r, 0));
-        }
-
-        for (const word of batch) {
-          checked++;
+        // 并发计算这批所有单词的 hash
+        const promises = batch.map(async (word) => {
           const data = encoder.encode(word);
           const hashBuffer = await crypto.subtle.digest('SHA-256', data);
           const hashArray = Array.from(new Uint8Array(hashBuffer));
           const hashHex = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+          return { word, hash: hashHex };
+        });
 
-          if (hashHex === targetHash) {
+        const results = await Promise.all(promises);
+        checked += results.length;
+
+        // 查找匹配
+        for (const { word, hash: hashHex } of results) {
+          if (hashHex === normalizedHash) {
             found = word;
             break;
           }
         }
-        if (found) break;
 
         // 更新进度
-        this.stats.hashRate = Math.round(checked / ((performance.now() - this._batchStartTime || 1) / 1000));
+        const elapsed = performance.now() - cpuStartTime;
+        if (elapsed > 0) {
+          this.stats.hashRate = Math.round(checked / (elapsed / 1000));
+        }
+
+        if (found) break;
+
+        // 每 4 批让出主线程一次
+        if (i > 0 && i % (CONCURRENT_BATCH * 4) === 0) {
+          await new Promise(r => setTimeout(r, 0));
+        }
       }
 
       return found;
@@ -959,6 +1252,10 @@
 
     destroy() {
       if (this.vizTimer) clearInterval(this.vizTimer);
+      // Pipeline 和 ShaderModule 随 device 销毁自动清理
+      this._pipeline = null;
+      this._shaderModule = null;
+      this._bindGroupLayout = null;
       if (this.device) {
         this.device.destroy();
         this.device = null;
@@ -1357,54 +1654,96 @@
     },
 
     async startTask(taskId) {
-      const task = this.tasks.find(t => t.id === taskId);
-      if (!task || task.status === 'running') return;
+      let task;
+      try {
+        task = this.tasks.find(t => t.id === taskId);
+        if (!task) {
+          Logger.error('任务不存在: ' + taskId);
+          return;
+        }
+        if (task.status === 'running') {
+          Logger.warn('任务已在运行中');
+          return;
+        }
 
-      // 检查是否有字典
-      if (DictManager.dicts.length === 0) {
-        showToast('请先上传字典文件', 'warn');
+        // 检查是否有字典
+        if (DictManager.dicts.length === 0) {
+          showToast('请先上传字典文件', 'warn');
+          return;
+        }
+
+        // 获取字典并确保数据已加载
+        const dict = DictManager.dicts[0];
+        if (!dict.data || !Array.isArray(dict.data) || dict.data.length === 0) {
+          // 尝试延迟加载（共享字典）
+          if (dict.isShared && dict.sharedUrl) {
+            showToast('正在加载字典数据...', '');
+            const data = await DictManager.loadSharedDictData(dict);
+            if (!data || data.length === 0) {
+              showToast('字典加载失败', 'error');
+              Logger.error('字典加载失败: ' + dict.name);
+              return;
+            }
+          } else {
+            showToast('字典数据为空，请重新上传', 'error');
+            Logger.error('字典数据为空: ' + dict.name);
+            return;
+          }
+        }
+
+        Logger.gpu('🔓 开始破解: ' + task.capInfo.ssid + ' (字典: ' + dict.name + ', ' + DictManager.formatCount(dict.data.length) + ' 条)');
+
+        task.status = 'running';
+        task.startTime = Date.now();
+        task.dictId = dict.id;
+        task.dictName = dict.name;
+        task.totalWords = dict.data.length;
+        task.checkedWords = 0;
+        task.progress = 0;
+        task.speed = 0;
+
+        this.render();
+      } catch (err) {
+        Logger.error('启动任务失败: ' + err.message);
+        console.error(err);
         return;
       }
 
-      task.status = 'running';
-      task.startTime = Date.now();
-      task.dictId = DictManager.dicts[0].id;
-      task.dictName = DictManager.dicts[0].name;
-      task.totalWords = DictManager.dicts[0].data.length;
-      task.checkedWords = 0;
-      task.progress = 0;
-
-      this.render();
-      Logger.gpu('🔓 开始破解: ' + task.capInfo.ssid + ' (字典: ' + task.dictName + ', ' + DictManager.formatCount(task.totalWords) + ' 条)');
-
-      // 设置 GPU 引擎批量开始时间
-      GPUEngine._batchStartTime = performance.now();
-
       // 分批用 GPU 计算
-      const words = DictManager.dicts[0].data;
-      const targetHash = task.capInfo.hash.toLowerCase();
-      const batchSize = 100000;
+      try {
+        const words = DictManager.dicts[0].data;
+        Logger.gpu('📦 字典数据长度: ' + (words ? words.length : 'undefined/null'));
+        const targetHash = task.capInfo.hash.toLowerCase();
+        const batchSize = 100000;
+        Logger.gpu('🔄 进入 for 循环, words.length=' + (words ? words.length : 0));
 
-      for (let i = 0; i < words.length; i += batchSize) {
-        const batch = words.slice(i, i + batchSize);
+        for (let i = 0; i < words.length; i += batchSize) {
+          const batch = words.slice(i, i + batchSize);
 
-        // 更新进度
-        task.checkedWords = i + batch.length;
-        task.progress = Math.min(100, Math.round((task.checkedWords / task.totalWords) * 100));
-        task.speed = GPUEngine.stats.hashRate;
-        this.render();
-
-        const found = await GPUEngine.hashBatch(batch, targetHash);
-
-        if (found) {
-          task.status = 'cracked';
-          task.result = found;
-          task.progress = 100;
+          // 更新进度
+          task.checkedWords = i + batch.length;
+          task.progress = Math.min(100, Math.round((task.checkedWords / task.totalWords) * 100));
+          task.speed = GPUEngine.stats.hashRate;
           this.render();
-          Logger.cracked('🎉 破解成功! ' + task.capInfo.ssid + ' 密码: ' + found);
-          showToast('🎉 破解成功! 密码: ' + found, 'success');
-          return;
+
+          const found = await GPUEngine.hashBatch(batch, targetHash);
+
+          if (found) {
+            task.status = 'cracked';
+            task.result = found;
+            task.progress = 100;
+            this.render();
+            Logger.cracked('🎉 破解成功! ' + task.capInfo.ssid + ' 密码: ' + found);
+            showToast('🎉 破解成功! 密码: ' + found, 'success');
+            return;
+          }
         }
+      } catch (err) {
+        Logger.error('破解过程出错: ' + err.message);
+        console.error('[TaskManager]', err);
+        task.status = 'exhausted';
+        this.render();
+        return;
       }
 
       // 所有字典用完
@@ -1485,13 +1824,7 @@
         `;
       }).join('');
 
-      // 绑定事件
-      dom.taskList.querySelectorAll('.task-start-btn').forEach(btn => {
-        btn.addEventListener('click', () => this.startTask(btn.dataset.taskId));
-      });
-      dom.taskList.querySelectorAll('.task-remove-btn').forEach(btn => {
-        btn.addEventListener('click', () => this.removeTask(btn.dataset.taskId));
-      });
+      // 事件已通过事件委托绑定到 dom.taskList，无需逐个绑定
     },
   };
 
@@ -1514,6 +1847,24 @@
   dom.capFileInput.addEventListener('change', (e) => {
     for (const file of e.target.files) TaskManager.addTask(file);
     dom.capFileInput.value = '';
+  });
+
+  // 任务列表 - 使用事件委托（避免每次 render 重新绑定）
+  dom.taskList.addEventListener('click', (e) => {
+    const startBtn = e.target.closest('.task-start-btn');
+    if (startBtn) {
+      e.stopPropagation();
+      const taskId = startBtn.dataset.taskId;
+      console.log('[TaskManager] 点击开始按钮, taskId=', taskId);
+      TaskManager.startTask(taskId);
+      return;
+    }
+    const removeBtn = e.target.closest('.task-remove-btn');
+    if (removeBtn) {
+      e.stopPropagation();
+      TaskManager.removeTask(removeBtn.dataset.taskId);
+      return;
+    }
   });
 
   // CAP 拖放

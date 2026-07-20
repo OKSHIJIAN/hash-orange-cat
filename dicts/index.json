@@ -1,3 +1,54 @@
 {
-  "dicts": []
+  "dicts": [
+    {
+      "id": "dict_default_common",
+      "name": "默认常用字典",
+      "filename": "默认常用字典.txt",
+      "size": 24663,
+      "lines": 2494,
+      "uniqueLines": 2493,
+      "duplicates": 1,
+      "uploadedAt": "2026-07-20T00:00:00.000Z"
+    },
+    {
+      "id": "dict_6000_common",
+      "name": "6000常用密码字典",
+      "filename": "字典5-6000常用密码字典.txt",
+      "size": 62372,
+      "lines": 6000,
+      "uniqueLines": 6000,
+      "duplicates": 0,
+      "uploadedAt": "2026-07-20T00:00:00.000Z"
+    },
+    {
+      "id": "dict_router_weak",
+      "name": "常见无线路由弱密码",
+      "filename": "新字典10-常见无线路由弱密码，不用任何工具、软件，成功率30%左右.txt",
+      "size": 540,
+      "lines": 25,
+      "uniqueLines": 25,
+      "duplicates": 0,
+      "uploadedAt": "2026-07-20T00:00:00.000Z"
+    },
+    {
+      "id": "dict_weak_passwords",
+      "name": "弱密码合集",
+      "filename": "新字典11-弱密码合集.txt",
+      "size": 10933429,
+      "lines": 995653,
+      "uniqueLines": 995653,
+      "duplicates": 0,
+      "uploadedAt": "2026-07-20T00:00:00.000Z"
+    },
+    {
+      "id": "dict_english_words",
+      "name": "英文单词字典合集",
+      "filename": "英文单词字典合集.txt",
+      "size": 1989056,
+      "lines": 168068,
+      "uniqueLines": 168068,
+      "duplicates": 0,
+      "uploadedAt": "2026-07-20T00:00:00.000Z"
+    }
+  ]
 }
