@@ -1722,6 +1722,11 @@
     parseHCCAPX(content, filename) {
       const lines = content.split('\n').filter(l => l.trim());
       for (const line of lines) {
+        // 支持纯 SHA-256 hex hash (64字符)
+        if (/^[0-9a-fA-F]{64}$/.test(line.trim())) {
+          console.log('[CAPParser] Detected raw SHA-256 hash:', line.trim().substring(0, 20) + '...');
+          return { filename, hash: line.trim(), ssid: 'Custom', mac_ap: '', mac_sta: '', type: 'SHA256' };
+        }
         const parts = line.split('*');
         if (parts.length >= 4) {
           return {
@@ -1740,6 +1745,10 @@
     parse22000(content, filename) {
       const lines = content.split('\n').filter(l => l.trim());
       for (const line of lines) {
+        // 支持纯 SHA-256 hex hash (64字符) 直接作为破解目标
+        if (/^[0-9a-fA-F]{64}$/.test(line.trim())) {
+          return { filename, hash: line.trim(), ssid: 'Custom', mac_ap: '', mac_sta: '', type: 'SHA256' };
+        }
         if (line.startsWith('WPA')) {
           const parts = line.split('*');
           if (parts.length >= 6) {

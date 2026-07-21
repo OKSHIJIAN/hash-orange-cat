@@ -1,0 +1,12 @@
+# cap-get 依赖
+# 安装方式: pip install -r requirements.txt
+# 注意: Tkinter 是 Python 自带库，无需额外安装
+
+# GUI 增强（可选，Tkinter 主题美化）
+ttkbootstrap>=1.10.0
+
+# 进程管理（异步执行外部命令）
+# subprocess 是 Python 自带库
+
+# 打包工具（开发用）
+pyinstaller>=6.0.0
