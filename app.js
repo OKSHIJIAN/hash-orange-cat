@@ -1365,7 +1365,7 @@
       const encoder = new TextEncoder();
       let found = null;
       let checked = 0;
-      const CONCURRENT_BATCH = 256;
+      const CONCURRENT_BATCH = 32;  // 降低并发避免浏览器卡顿
       const cpuStartTime = performance.now();
       const totalWords = words.length;
 
