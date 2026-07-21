@@ -1021,23 +1021,18 @@
           fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let idx = gid.x;
             let wordOffset = idx * 16u;
-            let wordLen = inputData[wordOffset];
 
-            if (wordLen == 0u || wordLen > 63u) { return; }
-
+            // block 已由 JS 端完全编码 (big-endian + padding + length)
             var block: array<u32, 64>;
-            for (var i = 0u; i < 64u; i++) { block[i] = 0u; }
-
-            let wordU32Count = (wordLen + 3u) / 4u;
-            for (var i = 0u; i < wordU32Count; i++) {
-              block[i] = inputData[wordOffset + 1u + i];
+            for (var i = 0u; i < 16u; i++) {
+              block[i] = inputData[wordOffset + i];
+            }
+            for (var i = 16u; i < 64u; i++) {
+              block[i] = 0u;
             }
 
-            let padByteIdx = wordLen;
-            let padWordIdx = padByteIdx / 4u;
-            let padShift = (3u - (padByteIdx % 4u)) * 8u;
-            block[padWordIdx] |= (0x80u << padShift);
-            block[15u] = wordLen * 8u;
+            // 如果 block[14]==0 && block[15]==0，跳过空槽
+            if (block[14u] == 0u && block[15u] == 0u) { return; }
 
             var state: array<u32, 8> = array<u32, 8>(
               0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
@@ -1142,33 +1137,45 @@
       for (let w = 0; w < count; w++) {
         const word = words[w];
         const bytes = encoder.encode(word);
-        const len = Math.min(bytes.length, 60); // max 60 bytes to fit in 16 u32 with padding
+        const len = Math.min(bytes.length, 55); // max 55 bytes for single-block SHA-256
         const offset = w * 16;
 
-        inputData[offset] = len;
+        // 消息长度 (bit) 放在最后 8 字节 (big-endian 64-bit)
+        // block[14]=高32位, block[15]=低32位
+        inputData[offset + 15] = len * 8;  // 低32位 (little-endian u32 = big-endian 低4字节)
+        inputData[offset + 14] = 0;         // 高32位
 
-        // 每 4 字节打包为一个 u32 (little-endian)
+        // 每 4 字节打包为一个 u32 (big-endian，SHA-256 标准要求)
         for (let b = 0; b < len; b += 4) {
-          const u32Idx = offset + 1 + Math.floor(b / 4);
+          const u32Idx = offset + Math.floor(b / 4);
           let val = 0;
           for (let j = 0; j < 4 && (b + j) < len; j++) {
-            val |= bytes[b + j] << (j * 8);
+            val = (val << 8) | bytes[b + j];
+          }
+          // 左对齐：如果不足 4 字节，左移补齐
+          const remaining = len - b;
+          if (remaining < 4) {
+            val = val << ((4 - remaining) * 8);
           }
           inputData[u32Idx] = val >>> 0;
         }
+
+        // Padding: 0x80 放在消息末尾之后
+        const padByteIdx = len;
+        const padWordIdx = Math.floor(padByteIdx / 4);
+        const padByteInWord = padByteIdx % 4;
+        const padShift = (3 - padByteInWord) * 8;
+        inputData[offset + padWordIdx] |= (0x80 << padShift) >>> 0;
       }
 
       return { data: inputData, count };
     },
 
-    // SHA-256 on GPU via WebGPU compute shader
+    // SHA-256 on GPU via WebGPU compute shader (GPU 暂时禁用，走 CPU 确保正确)
     async hashBatch(words, targetHash) {
-      Logger.gpu('🔧 hashBatch 入口: words=' + words.length + ', target=' + targetHash.substring(0, 20) + '...');
-
-      if (!this.available || !this.device) {
-        Logger.warn('GPU 不可用，使用 CPU');
-        return await this.hashBatchCPU(words, targetHash, 50000);
-      }
+      Logger.gpu('hashBatch: words=' + words.length + ', target=' + targetHash.substring(0, 20) + '...');
+      // 强制走 CPU（GPU SHA-256 实现有待修复）
+      return await this.hashBatchCPU(words, targetHash, 50000);
 
       // 标准化目标哈希（CAP 文件可能不是纯 hex）
       const normalizedHash = await this._normalizeTargetHash(targetHash);
