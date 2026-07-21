@@ -775,10 +775,11 @@ body {
   font-size: 0.58rem;
   padding: 1px 6px;
   border-radius: 8px;
-  background: rgba(6, 182, 212, 0.15);
-  color: var(--gpu-cyan);
+  background: rgba(245, 158, 11, 0.18);
+  color: #FBBF24;
   flex-shrink: 0;
-  font-weight: 400;
+  font-weight: 600;
+  text-shadow: 0 0 6px rgba(251, 191, 36, 0.5);
 }
 
 .local-tag {
@@ -1194,6 +1195,49 @@ body {
 
 ::selection { background: rgba(245, 158, 11, 0.25); color: var(--text-primary); }
 
+
+/* ==========================================
+   Mobile Tab Bar
+   ========================================== */
+.mobile-tab-bar {
+  display: none;
+  position: fixed;
+  bottom: 0; left: 0; right: 0;
+  z-index: 200;
+  background: var(--bg-toolbar);
+  border-top: 1px solid var(--border);
+  backdrop-filter: blur(12px);
+  padding: 4px 8px;
+  padding-bottom: max(4px, env(safe-area-inset-bottom));
+}
+
+.mobile-tab-bar button {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 4px;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-family: var(--font-body);
+  font-size: 0.6rem;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  transition: all var(--duration-fast);
+}
+
+.mobile-tab-bar button svg { width: 20px; height: 20px; }
+
+.mobile-tab-bar button.active {
+  color: var(--accent);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.mobile-panel-hidden { display: none !important; }
+
 /* ==========================================
    Responsive
    ========================================== */
@@ -1212,6 +1256,235 @@ body {
   .panel { border-right: none; border-bottom: 1px solid var(--border); }
   .panel-right { border-left: none; }
 }
+
+/* ==========================================
+   Mobile (< 768px)
+   ========================================== */
+@media (max-width: 768px) {
+  :root {
+    --topbar-h: 44px;
+  }
+
+  html { font-size: 13px; }
+
+  body {
+    overflow: hidden;
+    padding-bottom: 60px; /* tab bar 高度 */
+  }
+
+  /* Topbar */
+  .topbar-inner {
+    padding: 0 12px;
+    gap: 8px;
+  }
+
+  .brand-logo { width: 30px; height: 30px; }
+  .brand-text { font-size: 1rem; }
+  .brand-ver { display: none; }
+
+  .topbar-actions {
+    gap: 6px;
+  }
+
+  .btn-dict-top { padding: 5px 10px; font-size: 0.7rem; }
+  .btn-dict-top svg { display: none; }
+  .gpu-indicator { padding: 4px 10px; }
+  .gpu-label { font-size: 0.7rem; }
+
+  .btn-vip, .btn-vip-login {
+    padding: 5px 10px;
+    font-size: 0.7rem;
+  }
+
+  .vip-badge {
+    font-size: 0.65rem;
+    padding: 2px 8px;
+  }
+  .vip-user { display: none; }
+
+  /* Layout: 单栏 + 底部 tab 切换 */
+  .app-layout {
+    display: block;
+    height: calc(100vh - var(--topbar-h) - 60px);
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+
+  .panel {
+    border-right: none;
+    border-left: none;
+    border-bottom: 1px solid var(--border);
+    max-height: none;
+    flex-shrink: 0;
+    min-height: 100%;
+  }
+
+  .panel-body {
+    max-height: 50vh;
+    overflow-y: auto;
+  }
+
+  .panel-center {
+    border-bottom: none;
+  }
+
+  /* 移动端右侧面板：让 GPU 面板和日志占满可见空间 */
+  .panel-right {
+    min-height: calc(100vh - var(--topbar-h) - 60px);
+  }
+  .panel-right .panel-section-grow {
+    flex: 1 1 auto;
+    min-height: 240px;
+  }
+  .panel-right .panel-section {
+    flex-shrink: 0;
+  }
+  .panel-right .panel-body-log {
+    min-height: 200px;
+  }
+
+  /* 移动端面板切换状态：默认全部隐藏，由 JS 添加 mobile-panel-hidden 控制显示 */
+  .panel-left, .panel-right, .panel-center { display: none; }
+  .panel-left:not(.mobile-panel-hidden),
+  .panel-right:not(.mobile-panel-hidden),
+  .panel-center:not(.mobile-panel-hidden) { display: flex; }
+
+  .mobile-tab-bar {
+    display: flex;
+  }
+
+  /* Hero 上传区缩小 */
+  .upload-zone-hero {
+    padding: 32px 16px 28px;
+  }
+
+  .hero-ring-1 { width: 140px; height: 140px; }
+  .hero-ring-2 { width: 200px; height: 200px; }
+  .hero-ring-3 { width: 260px; height: 260px; }
+
+  .hero-icon svg { width: 60px; height: 60px; }
+  .hero-title { font-size: 1.2rem; }
+  .hero-desc { font-size: 0.85rem; }
+  .hero-hint { font-size: 0.7rem; }
+
+  .btn-hero {
+    padding: 10px 22px;
+    font-size: 0.8rem;
+  }
+
+  .fmt-tag { font-size: 0.62rem; padding: 2px 8px; }
+
+  /* 任务卡片 */
+  .task-card {
+    margin: 0 4px 8px 4px;
+    padding: 10px 12px;
+  }
+
+  .task-card-name {
+    max-width: 140px;
+    font-size: 0.8rem;
+  }
+
+  .task-card-status {
+    font-size: 0.6rem;
+    padding: 2px 8px;
+  }
+
+  /* 浮动按钮 */
+  .btn-floating-start-all {
+    top: 6px;
+    right: 8px;
+    padding: 5px 12px;
+    font-size: 0.7rem;
+  }
+
+  /* 字典列表 */
+  .dict-item {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .dict-item-name { font-size: 0.76rem; }
+  .dict-item-meta { font-size: 0.62rem; }
+
+  /* GPU 面板 */
+  .gpu-info-cards {
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+  }
+
+  .gpu-info-card { padding: 6px 8px; }
+  .gpu-info-label { font-size: 0.6rem; }
+  .gpu-info-value { font-size: 0.7rem; }
+
+  .perf-label { width: 42px; font-size: 0.6rem; }
+  .perf-val { width: 48px; font-size: 0.6rem; }
+
+  .gpu-visual canvas {
+    width: 100% !important;
+    height: auto !important;
+  }
+
+  /* 日志 */
+  .log-container {
+    font-size: 0.65rem;
+    padding: 6px 8px;
+  }
+
+  /* Panel header */
+  .panel-header {
+    padding: 10px 14px;
+  }
+
+  .panel-title { font-size: 0.82rem; }
+  .panel-badge { font-size: 0.65rem; padding: 2px 8px; }
+
+  /* AiPay 登录弹窗 */
+  .aipay-login-modal iframe {
+    width: 100% !important;
+    height: 420px !important;
+  }
+
+  .aipay-login-modal {
+    width: calc(100vw - 32px);
+    max-width: 400px;
+  }
+
+  /* Toast */
+  .toast {
+    bottom: 80px;
+    font-size: 0.75rem;
+    padding: 8px 20px;
+  }
+
+  /* Scrollbar 更细 */
+  ::-webkit-scrollbar { width: 3px; }
+}
+
+/* ==========================================
+   Small Mobile (< 400px)
+   ========================================== */
+@media (max-width: 400px) {
+  html { font-size: 12px; }
+
+  .topbar-inner { padding: 0 8px; }
+
+  .brand-text { font-size: 0.9rem; }
+  .brand-logo { width: 26px; height: 26px; }
+
+  .upload-zone-hero { padding: 24px 12px 20px; }
+
+  .hero-ring-1 { width: 110px; height: 110px; }
+  .hero-ring-2 { width: 160px; height: 160px; }
+  .hero-ring-3 { width: 210px; height: 210px; }
+
+  .hero-icon svg { width: 48px; height: 48px; }
+  .hero-title { font-size: 1.05rem; }
+  .hero-desc { font-size: 0.78rem; }
+
+  .task-card-name { max-width: 110px; }
+}
+
 
 /* ==========================================
    AiPay VIP 区域

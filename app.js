@@ -98,6 +98,105 @@
   }
 
   // ==========================================
+  // IndexedDB 字典持久化（支持大文件）
+  // ==========================================
+  const DictDB = {
+    DB_NAME: 'hashcat_dicts',
+    DB_VERSION: 1,
+    STORE_NAME: 'dict_data',
+    _db: null,
+
+    async open() {
+      if (this._db) return this._db;
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(this.DB_NAME, this.DB_VERSION);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(this.STORE_NAME)) {
+            db.createObjectStore(this.STORE_NAME, { keyPath: 'id' });
+          }
+        };
+        req.onsuccess = (e) => {
+          this._db = e.target.result;
+          resolve(this._db);
+        };
+        req.onerror = () => reject(req.error);
+      });
+    },
+
+    async saveDict(dict) {
+      if (!dict.data || dict.data.length === 0) return;
+      try {
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(this.STORE_NAME, 'readwrite');
+          const store = tx.objectStore(this.STORE_NAME);
+          store.put({
+            id: dict.id,
+            name: dict.name,
+            data: dict.data,
+            size: dict.size,
+            lines: dict.lines,
+            uniqueLines: dict.uniqueLines,
+            duplicates: dict.duplicates,
+            savedAt: Date.now(),
+          });
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch (e) {
+        Logger.warn('IndexedDB 保存失败: ' + dict.name + ' - ' + e.message);
+      }
+    },
+
+    async loadDict(id) {
+      try {
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(this.STORE_NAME, 'readonly');
+          const store = tx.objectStore(this.STORE_NAME);
+          const req = store.get(id);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => reject(req.error);
+        });
+      } catch (e) {
+        return null;
+      }
+    },
+
+    async deleteDict(id) {
+      try {
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(this.STORE_NAME, 'readwrite');
+          const store = tx.objectStore(this.STORE_NAME);
+          store.delete(id);
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch (e) {
+        Logger.warn('IndexedDB 删除失败: ' + e.message);
+      }
+    },
+
+    /** 获取所有已存储的字典 ID 列表 */
+    async getAllIds() {
+      try {
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(this.STORE_NAME, 'readonly');
+          const store = tx.objectStore(this.STORE_NAME);
+          const req = store.getAllKeys();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => reject(req.error);
+        });
+      } catch (e) {
+        return [];
+      }
+    },
+  };
+
+  // ==========================================
   // Dict Manager
   // ==========================================
   const DictManager = {
@@ -106,57 +205,92 @@
     repoOwner: 'OKSHIJIAN',
     repoName: 'hash-orange-cat',
     dictIndexUrl: '', // 运行时设置
-    STORAGE_KEY: 'hashcat_dicts',
+    STORAGE_KEY: 'hashcat_dicts_meta', // 仅存元数据（名称、大小、ID），数据在 IndexedDB
 
     /**
      * 初始化：加载本地存储的字典 + 拉取共享字典列表
      */
     async init() {
-      // 从 localStorage 恢复本地字典
-      this.loadLocalDicts();
+      // 从 IndexedDB 恢复用户上传的字典
+      await this.loadLocalDicts();
       // 从 GitHub 拉取共享字典索引
       await this.fetchSharedDicts();
+      this.render();
+      // 自动下载所有预置字典数据
+      await this.preloadAllSharedDicts();
       this.render();
     },
 
     /**
-     * 从 localStorage 恢复字典（小字典保留 data，大字典仅元数据）
+     * 预加载所有共享字典的实际数据
      */
-    loadLocalDicts() {
+    async preloadAllSharedDicts() {
+      const needLoad = this.dicts.filter(d => d.isShared && !d.data && d.sharedUrl);
+      if (needLoad.length === 0) return;
+      Logger.info('正在准备字典数据（' + needLoad.length + ' 个）...');
+      // 并行下载所有字典，提速
+      const results = await Promise.allSettled(needLoad.map(dict => this.loadSharedDictData(dict)));
+      const succeeded = results.filter(r => r.status === 'fulfilled').length;
+      Logger.success('字典数据准备就绪（' + succeeded + '/' + needLoad.length + '）');
+    },
+
+    /**
+     * 从 localStorage 恢复字典元数据，从 IndexedDB 恢复数据
+     */
+    async loadLocalDicts() {
       try {
         const saved = localStorage.getItem(this.STORAGE_KEY);
         if (saved) {
           const items = JSON.parse(saved);
-          // 过滤掉没有 data 字段的项（避免恢复后无法使用）
-          const valid = items.filter(d => d && d.data && Array.isArray(d.data) && d.data.length > 0);
-          this.dicts = valid;
-          if (valid.length > 0) {
-            Logger.info('从本地恢复 ' + valid.length + ' 个字典（含数据）');
-          } else if (items.length > 0) {
-            Logger.warn('本地字典仅存元数据，请重新上传以加载数据');
+          // 从 IndexedDB 恢复每个字典的数据
+          let restored = 0;
+          for (const item of items) {
+            if (!item || !item.id) continue;
+            // 预置共享字典不从这里恢复（它们走 fetchSharedDicts 流程）
+            if (item.isShared && item.isLocal) continue;
+            const stored = await DictDB.loadDict(item.id);
+            if (stored && stored.data && stored.data.length > 0) {
+              this.dicts.push({
+                id: stored.id,
+                name: stored.name,
+                size: stored.size,
+                lines: stored.lines || stored.data.length,
+                uniqueLines: stored.uniqueLines || stored.data.length,
+                duplicates: stored.duplicates || 0,
+                data: stored.data,
+                isShared: item.isShared || false,
+              });
+              restored++;
+            }
+          }
+          if (restored > 0) {
+            Logger.info('从本地恢复 ' + restored + ' 个字典');
           }
         }
       } catch (e) {
-        Logger.warn('本地字典恢复失败');
+        Logger.warn('本地字典恢复失败: ' + e.message);
       }
     },
 
     /**
-     * 保存字典到 localStorage
-     * 小字典（<5万行）保存 data，大字典只存元数据
+     * 保存字典元数据到 localStorage + 数据到 IndexedDB
      */
-    saveLocalDicts() {
+    async saveLocalDicts() {
       try {
-        const meta = this.dicts.map(d => {
-          const dataTooLarge = d.data && d.data.length > 50000;
-          return {
-            id: d.id, name: d.name, size: d.size, lines: d.lines,
-            uniqueLines: d.uniqueLines, duplicates: d.duplicates,
-            isShared: d.isShared || false,
-            data: dataTooLarge ? null : d.data,
-          };
-        });
+        // 保存元数据（不含 data）
+        const meta = this.dicts.map(d => ({
+          id: d.id, name: d.name, size: d.size, lines: d.lines,
+          uniqueLines: d.uniqueLines, duplicates: d.duplicates,
+          isShared: d.isShared || false,
+        }));
         localStorage.setItem(this.STORAGE_KEY, JSON.stringify(meta));
+
+        // 用户上传的字典（非预置共享）保存到 IndexedDB
+        for (const d of this.dicts) {
+          if (!d.isShared && d.data && d.data.length > 0) {
+            await DictDB.saveDict(d);
+          }
+        }
       } catch (e) {
         Logger.warn('本地字典保存失败: ' + e.message);
       }
@@ -245,7 +379,6 @@
       if (dict.data) return dict.data; // 已缓存
 
       try {
-        Logger.info('正在下载字典: ' + dict.name + ' ...');
         // 中文文件名需要编码，但保留 / 不编码
         const url = dict.sharedUrl.split('/').map(part => encodeURIComponent(part)).join('/');
         const resp = await fetch(url);
@@ -255,12 +388,14 @@
         dict.data = Array.from(new Set(lines));
         dict.lines = lines.length;
         dict.uniqueLines = dict.data.length;
+        // 用文本字节数作为 size（如果没有元数据中的大小）
+        if (!dict.size || dict.size === 0) {
+          dict.size = new Blob([text]).size;
+        }
         Logger.success('字典已下载: ' + dict.name + ' (' + this.formatCount(dict.data.length) + ' 条)');
-        this.render();
         return dict.data;
       } catch (e) {
         Logger.error('字典下载失败: ' + dict.name + ' - ' + e.message);
-        showToast('字典下载失败: ' + dict.name, 'error');
         return null;
       }
     },
@@ -408,11 +543,12 @@
       reader.readAsText(file);
     },
 
-    remove(id) {
+    async remove(id) {
       const idx = this.dicts.findIndex(d => d.id === id);
       if (idx >= 0) {
         const name = this.dicts[idx].name;
         this.dicts.splice(idx, 1);
+        await DictDB.deleteDict(id);
         this.saveLocalDicts();
         this.render();
         Logger.info('字典已移除: ' + name);
@@ -455,7 +591,7 @@
             </div>
             <div class="dict-item-meta">
               <span>${this.formatCount(d.uniqueLines || d.lines)} 条</span>
-              <span>${this.formatSize(d.size)}</span>
+              <span>${d.size ? this.formatSize(d.size) : '加载中...'}</span>
               ${d.duplicates > 0 ? '<span>去重' + d.duplicates + '</span>' : ''}
             </div>
           </div>
@@ -1819,6 +1955,14 @@
         }
       }
 
+      // 根据当前会员状态动态更新 _blocked 标记
+      const isMemberNow = (typeof AiPay !== 'undefined' && AiPay.isMember());
+      for (const t of this.tasks) {
+        if (t._blocked && isMemberNow) {
+          delete t._blocked;
+        }
+      }
+
       let html = '';
       html += this.tasks.map(t => {
         const statusClass = 'status-' + t.status;
@@ -2000,7 +2144,7 @@
     await DictManager.init();
 
     TaskManager.render();
-    Logger.info('🎯 系统就绪，等待上传字典和 CAP 文件');
+    Logger.info('🎯 系统就绪，字典已准备完毕，上传 CAP 文件开始破解');
   }
 
   init().catch(err => {
@@ -2011,6 +2155,77 @@
   window.addEventListener('beforeunload', () => {
     GPUEngine.destroy();
   });
+
+  // ==========================================
+  // 移动端 Tab 栏切换
+  // ==========================================
+  const mobileTabBar = document.getElementById('mobileTabBar');
+  if (mobileTabBar) {
+    const panels = {
+      left: document.querySelector('.panel-left'),
+      center: document.querySelector('.panel-center'),
+      right: document.querySelector('.panel-right'),
+    };
+
+    function isMobile() {
+      return window.innerWidth <= 768;
+    }
+
+    function switchPanel(panelName) {
+      // 更新按钮 active 状态
+      mobileTabBar.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+      const targetBtn = mobileTabBar.querySelector(`button[data-panel="${panelName}"]`);
+      if (targetBtn) targetBtn.classList.add('active');
+
+      // 移动端：显示/隐藏面板
+      if (isMobile()) {
+        Object.entries(panels).forEach(([name, el]) => {
+          if (!el) return;
+          if (name === panelName) {
+            el.classList.remove('mobile-panel-hidden');
+          } else {
+            el.classList.add('mobile-panel-hidden');
+          }
+        });
+        const layout = document.querySelector('.app-layout');
+        if (layout) layout.scrollTop = 0;
+      } else {
+        // 桌面端：全部显示
+        Object.values(panels).forEach(el => {
+          if (el) el.classList.remove('mobile-panel-hidden');
+        });
+      }
+    }
+
+    mobileTabBar.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const panelName = btn.dataset.panel;
+      if (!panelName) return;
+      switchPanel(panelName);
+    });
+
+    // 初始化：根据当前窗口尺寸决定显示
+    if (isMobile()) {
+      const activeBtn = mobileTabBar.querySelector('button.active');
+      const activePanel = activeBtn ? activeBtn.dataset.panel : 'left';
+      switchPanel(activePanel);
+    }
+
+    // 窗口尺寸变化：桌面端重置显示全部
+    window.addEventListener('resize', () => {
+      if (!isMobile()) {
+        Object.values(panels).forEach(el => {
+          if (el) el.classList.remove('mobile-panel-hidden');
+        });
+      } else {
+        // 移动端：根据当前 active 按钮同步显示
+        const activeBtn = mobileTabBar.querySelector('button.active');
+        const activePanel = activeBtn ? activeBtn.dataset.panel : 'left';
+        switchPanel(activePanel);
+      }
+    });
+  }
 
   // ==========================================
   // 橘猫 Logo 随机切换
