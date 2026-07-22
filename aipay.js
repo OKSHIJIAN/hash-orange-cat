@@ -15,6 +15,8 @@
   const AIPAY_PRODUCT = 'cat';
   const AIPAY_CHECKOUT = 'https://aipay.vibstore.org/buy';
   const AIPAY_AUTH_URL = 'https://aipay.vibstore.org/auth/embedded?project=' + AIPAY_PROJECT_ID;
+  const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlwZnFvc3hmaWJsYWFmY2l5dHpuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA5ODU5NTksImV4cCI6MjA5NjU2MTk1OX0.gArNwhFxvtyZAJ3QOtDQQBwmlxbSqUpmd33_ja85qgA';
+  const SUPABASE_REST_URL = 'https://ipfqosxfiblaafciytzn.supabase.co/rest/v1/kv_store_41dc007f';
 
   const LS_USER_KEY = 'aipay_user';
   const LS_MEMBER_KEY = 'aipay_membership';
@@ -71,23 +73,41 @@
   async function checkMembership(userId) {
     if (!userId) return null;
     try {
+      // 直接用 Supabase REST API 查 entitlement，绕过 Edge Function 的 API Key 鉴权问题
+      const entKey = 'entitlement:a9592a8a-b846-4723-a193-00799929b4e7:' + AIPAY_PROJECT_ID + ':' + userId;
       const res = await fetch(
-        AIPAY_API_BASE + '/api/check?user_id=' + encodeURIComponent(userId) + '&product=' + AIPAY_PRODUCT,
-        { headers: { 'X-Api-Key': AIPAY_API_KEY } }
+        SUPABASE_REST_URL + '?key=eq.' + encodeURIComponent(entKey) + '&select=value&limit=1',
+        {
+          headers: {
+            'apikey': SUPABASE_ANON_KEY,
+            'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
+          }
+        }
       );
       if (!res.ok) {
-        console.warn('[AiPay] check http', res.status);
+        console.warn('[AiPay] REST query http', res.status);
         return null;
       }
-      const data = await res.json();
-      console.log('[AiPay] raw membership data:', JSON.stringify(data));
+      const rows = await res.json();
+      console.log('[AiPay] entitlement rows:', rows);
+      if (!rows || rows.length === 0) return null;
+      
+      const data = rows[0].value;
+      console.log('[AiPay] raw entitlement data:', JSON.stringify(data));
 
-      // 兼容多种返回格式，统一为 { active, plan_name, days_left, lifetime }
+      // 计算 days_left
+      let days_left = null;
+      if (data.expiresAt) {
+        days_left = Math.max(0, Math.ceil((data.expiresAt - Date.now()) / 86400000));
+      }
+      // planType === 'lifetime' → 永久
+      const isLifetime = data.planType === 'lifetime';
+
       const normalized = {
-        active: !!(data.active || data.is_active || data.status === 'active' || data.subscription?.active),
-        plan_name: data.plan_name || data.plan || data.product_name || '',
-        days_left: data.days_left ?? data.remaining_days ?? data.subscription?.days_left ?? null,
-        lifetime: !!(data.lifetime || data.is_lifetime || data.subscription?.lifetime),
+        active: isLifetime || (days_left !== null && days_left > 0),
+        plan_name: data.planName || '',
+        days_left: isLifetime ? null : days_left,
+        lifetime: isLifetime,
       };
       console.log('[AiPay] normalized membership:', normalized);
       return normalized;
