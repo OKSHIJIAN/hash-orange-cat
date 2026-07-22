@@ -42,6 +42,11 @@
       const saved = localStorage.getItem(LS_USER_KEY);
       if (saved) {
         currentUser = JSON.parse(saved);
+        // 同时恢复会员状态
+        const memberSaved = localStorage.getItem(LS_MEMBER_KEY);
+        if (memberSaved) {
+          try { membership = JSON.parse(memberSaved); } catch (e) { /* ignore */ }
+        }
         return currentUser;
       }
     } catch (e) { /* ignore */ }
@@ -92,6 +97,7 @@
 
     // 已登录
     btnLogin.style.display = 'none';
+    vipUser.style.display = '';
     vipUser.textContent = currentUser.name || currentUser.email || currentUser.user_id;
 
     if (membership && membership.active) {
@@ -106,7 +112,8 @@
       }
       vipBadge.textContent = badgeText;
     } else {
-      // 未开通 VIP
+      // 未开通 VIP — 显示用户名 + 开通按钮
+      vipUser.style.display = '';
       btnVip.style.display = '';
       vipInfo.style.display = 'none';
     }
@@ -152,6 +159,8 @@
   async function refreshMembership() {
     if (!currentUser || !currentUser.user_id) return;
     membership = await checkMembership(currentUser.user_id);
+    // 缓存会员状态到 localStorage
+    try { localStorage.setItem(LS_MEMBER_KEY, JSON.stringify(membership)); } catch (e) { /* ignore */ }
     render();
     return membership;
   }
