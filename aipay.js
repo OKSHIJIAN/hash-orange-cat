@@ -75,8 +75,22 @@
         AIPAY_API_BASE + '/api/check?user_id=' + encodeURIComponent(userId) + '&product=' + AIPAY_PRODUCT,
         { headers: { 'X-Api-Key': AIPAY_API_KEY } }
       );
-      if (!res.ok) return null;
-      return await res.json(); // { active, plan_name, days_left, lifetime }
+      if (!res.ok) {
+        console.warn('[AiPay] check http', res.status);
+        return null;
+      }
+      const data = await res.json();
+      console.log('[AiPay] raw membership data:', JSON.stringify(data));
+
+      // 兼容多种返回格式，统一为 { active, plan_name, days_left, lifetime }
+      const normalized = {
+        active: !!(data.active || data.is_active || data.status === 'active' || data.subscription?.active),
+        plan_name: data.plan_name || data.plan || data.product_name || '',
+        days_left: data.days_left ?? data.remaining_days ?? data.subscription?.days_left ?? null,
+        lifetime: !!(data.lifetime || data.is_lifetime || data.subscription?.lifetime),
+      };
+      console.log('[AiPay] normalized membership:', normalized);
+      return normalized;
     } catch (e) {
       console.error('[AiPay] check error:', e);
       return null;
@@ -144,8 +158,8 @@
           session_token: payload.session_token || '',
         });
         closeLogin();
+        // refreshMembership 内部已有 render()，不需要重复调用
         refreshMembership();
-        render();
         if (typeof showToast === 'function') {
           showToast('🎉 登录成功！欢迎 ' + (payload.name || payload.email), 'success');
         }
